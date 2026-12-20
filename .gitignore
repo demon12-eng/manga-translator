@@ -1,0 +1,14 @@
+/target/
+node_modules/
+/app/ui/dist/
+/app/src-tauri/target/
+/app/src-tauri/gen/
+*.part
+*.tmp
+.DS_Store
+Thumbs.db
+# Never commit keys or local data.
+keys.plaintext.json
+.env
+*.db-wal
+*.db-shm

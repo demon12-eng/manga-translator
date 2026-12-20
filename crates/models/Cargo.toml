@@ -1,0 +1,22 @@
+[package]
+name = "mt-models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+hex.workspace = true
+mt-backends.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+toml.workspace = true
+tracing.workspace = true
+zip.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+tar.workspace = true

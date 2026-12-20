@@ -1,0 +1,40 @@
+# Third-party components
+
+## Bundled with the app
+
+| Component | Licence | Notes |
+| --- | --- | --- |
+| Comic Neue | SIL OFL 1.1 | `assets/fonts/OFL-ComicNeue.txt` |
+| Bangers | SIL OFL 1.1 | `assets/fonts/OFL-Bangers.txt` |
+| Patrick Hand | SIL OFL 1.1 | `assets/fonts/OFL-PatrickHand.txt` |
+| Noto Sans JP | SIL OFL 1.1 | `assets/fonts/OFL-NotoSansJP.txt` |
+| ONNX Runtime (with DirectML on Windows) | MIT | Fetched at build time by the `ort` crate, checked against a hash pinned in that crate |
+| UnRAR (through the `unrar` crate) | UnRAR licence, below | Used only to read CBR files |
+| Rust crates | Mostly MIT or Apache-2.0 | See `Cargo.lock`; run `cargo license` for a full list |
+
+### UnRAR licence, paragraph 2
+
+> UnRAR source code may be used in any software to handle RAR archives
+> without limitations free of charge, but cannot be used to develop RAR
+> (WinRAR) compatible archiver and to re-create RAR compression algorithm,
+> which is proprietary. Distribution of modified UnRAR source code in separate
+> form or as a part of other software is permitted, provided that full text of
+> this paragraph, starting from "UnRAR source code" words, is included in
+> license, or in documentation if license is not available, and in source code
+> comments of resulting package.
+
+## Downloaded on request
+
+The model manager and `mtl models download` show each licence before
+downloading. Nothing below is shipped with the app.
+
+| Download | Licence |
+| --- | --- |
+| comic-text-and-bubble-detector (ogkalu) | Apache-2.0 |
+| comic-text-detector ONNX (mayocream) | **GPL-3.0** at the source (dmMaze/comic-text-detector), although the download page says Apache-2.0 |
+| manga-ocr ONNX (kha-white, converted by mayocream) | Apache-2.0 |
+| LaMa for manga (ogkalu) | Apache-2.0 |
+| PLaMo 3 Translate 2B / 8B (Preferred Networks) | **PLaMo Community License**: free for personal and other non-commercial use; commercial use has extra terms |
+| Hy-MT2 1.8B / 7B / 30B-A3B (Tencent) | Apache-2.0 |
+| llama.cpp server b13550 | MIT |
+| PDFium build 8218 (bblanchon/pdfium-binaries) | BSD-3-Clause and others (Chromium) |

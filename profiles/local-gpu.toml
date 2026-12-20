@@ -1,0 +1,41 @@
+# Everything on this machine. Needs a GPU with about 8 GB of memory.
+name = "Local, 8 GB GPU"
+source_lang = "ja"
+target_lang = "en"
+local_only = true
+reading_order = "right-to-left"
+
+[detect]
+model = "comic-text-and-bubble-detector"
+mask_model = "comic-text-detector"
+device = "auto"                 # auto | cuda | directml | coreml | cpu
+
+[ocr]
+model = "manga-ocr"
+device = "auto"
+
+[translate]
+backend = "llama-server"        # llama-server | openai-compat | anthropic | gemini
+model = "plamo-3-translate-8b-q4_k_m"
+context_pages = 1               # earlier pages sent as context
+temperature = 0.2
+
+[inpaint]
+model = "lama-manga"
+device = "auto"
+mask_dilate_px = 4
+
+[typeset]
+font = "Comic Neue"
+min_size_pt = 8
+max_size_pt = 28
+
+[import]
+denoise = false
+descreen = false
+upscale_below_px = 0            # enlarge pages narrower than this; 0 = off
+slice_long_strips = "auto"      # auto | on | off
+
+[style]
+honorifics = "keep"             # keep | adapt
+sfx = "annotate"                # leave | annotate | replace

@@ -1,0 +1,82 @@
+# Architecture
+
+```text
+crates/
+  backends/   everything that runs a model or touches the network
+  models/     registry, downloader, hash and structure checks
+  typeset/    text layout and drawing (cosmic-text + tiny-skia)
+  core/       project database, import, stages, runner, export
+  cli/        the `mtl` command
+app/          desktop app (Tauri 2 + React), not built yet
+registry/     models.toml: every downloadable file, pinned
+prompts/      translation prompt templates (user copies in ~/.manga-translator/prompts win)
+profiles/     starter profiles
+assets/fonts/ bundled OFL fonts
+```
+
+## Project folder
+
+```text
+My Chapter project/
+  project.db   SQLite (WAL): pages, regions, text, stage outputs, glossary,
+               characters, runs, settings (the profile), undo
+  source/      originals, as imported
+  prepared/    rotated, AVIF-decoded, cleaned, upscaled or sliced copies
+  masks/       lettering mask per page (and undo copies of painted masks)
+  clean/       inpainted pages
+  output/      typeset pages
+  logs/        translation requests and replies (keys redacted), llama-server log
+```
+
+Migration 2 adds to the design's schema: `page.prepared_path`, `page.strip`
+(slices of one webtoon strip), `page.mask_edited`, `region.bubble`,
+`region_text.review`, and the `setting` and `undo` tables.
+
+## Runner
+
+`Engine::run` goes stage by stage across all pages:
+
+1. For each page, a stage is due when its saved output is missing, failed, or
+   was made from different inputs (`input_hash`), or when `--from` forces it.
+   A page is skipped while a stage it needs has no good result.
+2. The stage's model is loaded once, the pages run in order, and each page's
+   result is committed in one transaction (files are written to a temporary
+   name first).
+3. The model is dropped before the next stage starts.
+
+Dependencies: detect → OCR → translate → typeset, and OCR → inpaint → typeset.
+With a cloud translator, inpainting runs at the same time as translation.
+
+What each hash covers:
+
+| Stage | Inputs |
+| --- | --- |
+| Detect | page image, detect settings, reading order |
+| OCR | regions (id, box, whether in a bubble), model |
+| Translate | regions' source text, kind and skip; glossary terms that occur on the page; characters; prompts; languages; style rules; backend and model settings |
+| Inpaint | page image, boxes of erased regions, the mask, model, dilation |
+| Typeset | inpaint result, regions' boxes, text and style, typeset settings, SFX policy, target language |
+
+## Stages
+
+- **Detect**: RT-DETR boxes (bubble, text in bubble, free text) and the
+  comic-text-detector mask. Text is assigned to the smallest bubble that holds
+  it; a bubble with masked lettering but no text box gets one. Panels come from
+  a recursive cut along page gutters; regions are read panel by panel.
+- **OCR**: manga-ocr on each region with a small margin. The decoder runs on
+  the CPU (it is called once per character with growing input).
+- **Translate**: see `crates/core/src/translation.rs` and
+  `crates/backends/src/translate.rs`. Three prompt styles: JSON keyed by region
+  for general models, Hy-MT2's structured prompt, and PLaMo's line-by-line chat.
+  Missing lines are retried once, then one at a time.
+- **Inpaint**: the mask is limited to erased regions and dilated. If the
+  background around a region is one flat colour, strokes the mask missed are
+  added (only ink reachable from the lettering, so screentone outside the
+  bubble stays) and the area is filled flat. Otherwise LaMa runs on a window
+  around the region.
+- **Typeset**: the bubble interior is found by flood fill on the clean page,
+  with an ellipse as fallback, and shared between regions in the same bubble.
+  The largest size whose most even line breaks fit is chosen by binary search;
+  breaks after a hyphen or a stranded short word are avoided unless that costs
+  more than a fifth of the size. Text that still does not fit is set at the
+  minimum size and flagged.

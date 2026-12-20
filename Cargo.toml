@@ -1,0 +1,63 @@
+[workspace]
+resolver = "2"
+members = ["crates/backends", "crates/models", "crates/typeset", "crates/core", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.88"
+
+[workspace.dependencies]
+mt-backends = { path = "crates/backends" }
+mt-models = { path = "crates/models" }
+mt-typeset = { path = "crates/typeset" }
+mt-core = { path = "crates/core" }
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.23"
+clap = { version = "4.6", features = ["derive"] }
+cosmic-text = "0.19"
+fast_image_resize = { version = "6", features = ["image"] }
+flate2 = "1"
+futures-util = "0.3"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "rayon"] }
+indicatif = "0.18"
+keyring = "4"
+natord = "1"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "tls-native"] }
+ndarray = "0.17"
+pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "native-tls"] }
+rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+avif-parse = "2.1"
+rpassword = "7"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tar = { version = "0.4", default-features = false }
+swash = "0.2"
+tempfile = "3"
+thiserror = "2"
+tiny-skia = "0.12"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "fs", "io-util", "net", "sync", "time", "signal"] }
+tokio-util = "0.7"
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unrar = "0.5"
+url = "2"
+win32job = "2"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Image code is unusably slow without optimisation.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+[profile.release]
+lto = "thin"
+strip = true

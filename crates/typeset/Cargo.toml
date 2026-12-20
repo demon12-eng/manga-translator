@@ -1,0 +1,13 @@
+[package]
+name = "mt-typeset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+swash.workspace = true
+cosmic-text.workspace = true
+image.workspace = true
+tiny-skia.workspace = true
+serde.workspace = true
