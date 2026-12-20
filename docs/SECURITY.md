@@ -15,6 +15,19 @@
 - Each run stores the hosts contacted and bytes sent in `run.egress`.
 - There is no telemetry, crash reporting or update check.
 
+## Desktop app
+
+- The page may run only the app's own scripts (strict Content Security
+  Policy: no remote scripts, frames, forms or connections other than the app's
+  own IPC).
+- The window may use only the core commands and the open, save and message
+  dialogs (`app/src-tauri/capabilities/default.json`). It has no file system
+  or shell access of its own.
+- Pictures are served only from the open project's picture folders, by file
+  name pattern; `..` and every other path is refused (tested).
+- API keys typed in Settings go straight to the system keychain and are never
+  sent back to the page.
+
 ## Keys
 
 - Stored in the system keychain (`keychain:manga-translator/<name>`), in an
@@ -58,6 +71,8 @@ been used to hide crypto miners.
 | Hugging Face malware scans | Clean for five repositories; the scan of `mayocream/manga-ocr-onnx` had not finished |
 | Libraries linked by llama-server and PDFium | Ordinary Windows, Vulkan, network and crypto libraries |
 | Rust dependencies (445 packages) | No malicious packages. Five "unmaintained" notices: paste, ttf-parser, zbus_names, zvariant, zvariant_derive |
+| Rust and npm after adding the desktop app (736 distinct Rust and npm package versions) | No malicious packages; the same five notices. All npm packages come from registry.npmjs.org with integrity hashes; the only one with an install script (fsevents, macOS only) is not run |
+| Versions | Tauri and npm packages are the newest releases at least a week old, so a freshly hijacked release is not picked up |
 
 ### What could not be checked
 

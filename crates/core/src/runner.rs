@@ -470,17 +470,20 @@ impl Engine {
         'all: while next < groups.len() {
             let (start, batch) = (next, if at_once == 1 { 1 } else { groups.len() });
             let tr = session.translator();
-            let replies = stream::iter(groups[start..start + batch].iter().enumerate().map(|(k, g)| {
-                let tr = tr.clone();
+            // Owned data only, so the future can move between threads.
+            let jobs: Vec<(usize, Vec<i64>)> =
+                (start..start + batch).map(|g| (g, groups[g].iter().map(|(p, _)| p.id).collect())).collect();
+            let (project, profile) = (c.project.clone(), Arc::new(p.clone()));
+            let replies = stream::iter(jobs.into_iter().map(move |(g, ids)| {
+                let (tr, project, profile) = (tr.clone(), project.clone(), profile.clone());
                 async move {
-                    let ids: Vec<i64> = g.iter().map(|(p, _)| p.id).collect();
                     // Loaded now, so earlier pages' finished lines serve as context.
-                    let req = Book::load(&c.project).and_then(|b| translation::request(&c.project, p, &b, &ids));
+                    let req = Book::load(&project).and_then(|b| translation::request(&project, &profile, &b, &ids));
                     let r = match req {
                         Ok(r) => tr.translate(&r).await,
                         Err(e) => Err(e.into()),
                     };
-                    (start + k, r)
+                    (g, r)
                 }
             }))
             .buffer_unordered(at_once);

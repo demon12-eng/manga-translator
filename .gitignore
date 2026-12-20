@@ -12,3 +12,4 @@ keys.plaintext.json
 .env
 *.db-wal
 *.db-shm
+/app/dist/

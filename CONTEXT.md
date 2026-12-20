@@ -12,7 +12,7 @@ this file with every push.
 | Typesetting (`crates/typeset`) | Done: bubble-shaped layout, balanced breaks, kinsoku, vertical CJK, outlines, crossbar-I rule. |
 | Models and registry (`crates/models`) | Done: pinned registry, downloader, hash and structure checks. |
 | CLI (`mtl`) | Done. |
-| Desktop app (`app/`) | Not started. Tauri 2 + React + Konva is the plan. |
+| Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. No installer yet. |
 | macOS and Linux | Builds are planned for; nothing has been run there. |
 
 ### Verified on the development machine
@@ -29,6 +29,16 @@ for llama.cpp).
   `--from` re-runs.
 - `mtl models download` for llama-server and PDFium, and `mtl models verify`
   for all eight installed entries.
+- Desktop app, driven through WebView2 remote debugging with screenshots:
+  creating and opening a project, Translate all (both pages, about 50 s),
+  editing a translation (the page is re-lettered by itself), undo and redo of
+  text, box and mask edits (the mask comes back byte for byte), drawing and
+  deleting boxes, a glossary term marking only the page that uses it, export to
+  CBZ, and every settings tab. The picture protocol refuses `..`, other folders
+  and other file types.
+- Not tried in the app: the native file dialogs and drag and drop (they cannot
+  be driven remotely; the commands behind them were called directly), model
+  download from the Models tab, saving an API key.
 
 ### Not verified yet
 
@@ -69,9 +79,8 @@ for llama.cpp).
 
 ## Next steps
 
-1. Desktop app: home, project editor (canvas layers, region panel, mask
-   painting, undo), settings (profiles, keys), model manager, glossary and
-   character sheet. Audit npm packages before installing.
+1. Installer: `npx tauri build` makes an NSIS installer, but downloads NSIS
+   from GitHub first; check those files like the models before using it.
 2. Test with a real API key (the user enters it), a CBR with pages, an AVIF file.
 3. Release builds for Linux and macOS; installer.
 4. Add more models to the registry after the same audit as the others.
@@ -83,3 +92,8 @@ for llama.cpp).
 - Every downloaded file must have a pinned URL and SHA-256 in the registry, and
   must pass `mt_models::inspect` (ONNX and GGUF only, no pickle).
 - Rust: edition 2021, `rustfmt.toml` (width 115). Tests live next to the code.
+- Region boxes are `[x, y, width, height]` in page pixels, everywhere.
+- npm: exact versions, no install scripts (`app/.npmrc`); audit the lock file
+  before `npm ci`.
+- The app's front end talks to Rust only through the commands in
+  `app/src-tauri/src/lib.rs` and reads pictures only through `mtl://`.

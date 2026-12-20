@@ -6,8 +6,8 @@ translation back in. With a local profile no page, text or image leaves the
 machine; with a cloud profile only the translation step talks to a provider,
 using your own API key.
 
-> **Status: early development (v0.1).** The pipeline and the `mtl` command work
-> end to end on Windows. The desktop app is being built. See
+> **Status: early development (v0.1).** The pipeline, the `mtl` command and the
+> desktop app work end to end on Windows. There is no installer yet. See
 > [CHANGELOG.md](CHANGELOG.md) and [CONTEXT.md](CONTEXT.md).
 
 ## What it does
@@ -24,10 +24,43 @@ using your own API key.
 Every step saves its result in the project folder with a hash of its inputs, so
 a run can be stopped and continued, and an edit redoes only what depends on it.
 
+## Desktop app
+
+Building needs Rust 1.94 or newer, Node.js 20 or newer and, on Windows, the
+Visual Studio C++ build tools and WebView2 (included with Windows 11).
+
+```powershell
+cd app
+```
+
+```powershell
+npm ci
+```
+
+```powershell
+npx tauri build --no-bundle
+```
+
+The app is `target\release\manga-translator.exe`. Drop pages, a folder, a PDF or
+a CBZ/CBR on the home screen, pick a profile and press **Translate all**. In the
+editor you can:
+
+- switch between the original, cleaned and translated page;
+- fix the Japanese or the translation of any bubble (the page is re-lettered at once);
+- move, resize, draw (`R`) or delete boxes, and drag rows to change the reading order;
+- paint (`B`) or erase (`E`) the lettering mask where the cleaner missed text or took too much;
+- change a bubble's font, size, alignment or colour, or ask for a new translation;
+- keep a glossary and character sheet, with suggestions from the model;
+- undo and redo every edit (`Ctrl+Z`, `Ctrl+Y`);
+- export to CBZ, PDF, a folder of pictures or the script.
+
+Settings has profiles, API keys (kept in the system keychain) and the model
+manager, which shows each model's size, host and licence before downloading.
+
 ## Quick start (command line)
 
-Building needs Rust 1.88 or newer. On Windows it also needs the Visual Studio
-C++ build tools.
+The command line alone needs Rust 1.88 or newer (and the Visual Studio C++
+build tools on Windows).
 
 ```powershell
 cargo build --release -p mt-cli

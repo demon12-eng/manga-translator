@@ -1,0 +1,624 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import {
+  api,
+  message,
+  pageImage,
+  projectFile,
+  STAGE_NAMES,
+  STAGES,
+  type ExportFormat,
+  type PageInfo,
+  type Plan,
+  type Profile,
+  type ProjectInfo,
+  type Region,
+  type RunEvent,
+  type Stage,
+} from "./api";
+import PageCanvas, { type CanvasHandle, type Tool } from "./PageCanvas";
+import RegionPanel from "./RegionPanel";
+import GlossaryPanel from "./GlossaryPanel";
+import ProfileForm from "./ProfileForm";
+
+type Layer = "original" | "clean" | "output";
+interface Progress {
+  stage: Stage;
+  done: number;
+  total: number;
+  place: string;
+}
+
+export default function Editor({
+  project,
+  onClose,
+  onSettings,
+  onProfile,
+}: {
+  project: ProjectInfo;
+  onClose: () => void;
+  onSettings: () => void;
+  onProfile: (p: Profile) => void;
+}) {
+  const [pages, setPages] = useState<PageInfo[]>([]);
+  const [pageId, setPageId] = useState<number | null>(null);
+  const [regions, setRegions] = useState<Region[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [layer, setLayer] = useState<Layer | null>(null);
+  const [tool, setTool] = useState<Tool>("select");
+  const [brush, setBrush] = useState(18);
+  const [showBoxes, setShowBoxes] = useState(true);
+  const [showMask, setShowMask] = useState(false);
+  const [side, setSide] = useState<"regions" | "glossary">("regions");
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [running, setRunning] = useState(false);
+  const [status, setStatus] = useState<string>("");
+  const [error, setError] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ undo: string | null; redo: string | null }>({ undo: null, redo: null });
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [dialog, setDialog] = useState<"export" | "profile" | null>(null);
+  const canvas = useRef<CanvasHandle>(null);
+  const page = pages.find((p) => p.id === pageId) ?? null;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  const loadPages = useCallback(async () => {
+    const p = await api.pages();
+    setPages(p);
+    setPageId((cur) => cur ?? p[0]?.id ?? null);
+    return p;
+  }, []);
+  const loadRegions = useCallback(async (id: number | null) => {
+    const r = id == null ? [] : await api.regions(id);
+    setRegions(r);
+    return r;
+  }, []);
+  const loadUndo = useCallback(() => api.undoState().then(setUndo), []);
+  const fail = (e: unknown) => setError(message(e));
+
+  useEffect(() => {
+    loadPages().catch(fail);
+    loadUndo().catch(fail);
+    api.plan(project.profile).then(setPlan).catch(fail);
+  }, [project.profile]);
+  useEffect(() => {
+    setSelected(null);
+    loadRegions(pageId).catch(fail);
+  }, [pageId]);
+
+  // Progress from runs, imports and the like.
+  useEffect(() => {
+    let timer: number | undefined;
+    const refresh = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        loadPages().catch(fail);
+        if (pageRef.current) loadRegions(pageRef.current.id).catch(fail);
+      }, 250);
+    };
+    const un = listen<RunEvent>("run", ({ payload: e }) => {
+      if (e.type === "stage-started") setProgress({ stage: e.stage, done: 0, total: e.total, place: e.place });
+      else if (e.type === "page-done") {
+        setProgress((p) => (p ? { ...p, done: e.done, total: e.total } : p));
+        refresh();
+      } else if (e.type === "finished") {
+        setProgress(null);
+        refresh();
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      un.then((f) => f());
+    };
+  }, []);
+
+  async function run(opts: { pages?: number[] | null; from?: Stage | null; until?: Stage | null } = {}) {
+    setError(null);
+    const p = await api.plan(project.profile).catch(() => null);
+    if (p?.missing.length) {
+      const ok = await ask(
+        `This profile needs models that are not downloaded yet:\n\n${p.missing.join("\n")}\n\nOpen Settings → Models to download them?`,
+        { kind: "info", okLabel: "Open Settings" },
+      );
+      if (ok) onSettings();
+      return;
+    }
+    setRunning(true);
+    setStatus("Starting…");
+    try {
+      const s = await api.run(opts);
+      const failed = s.failed.length
+        ? ` ${s.failed.length} failed: ${s.failed
+            .slice(0, 3)
+            .map(([n, st, m]) => `page ${n} ${STAGE_NAMES[st]}: ${m}`)
+            .join("; ")}`
+        : "";
+      const hosts = Object.keys(s.egress ?? {}).filter((h) => !/^(127\.|localhost|\[::1\])/.test(h));
+      setStatus(
+        `${s.cancelled ? "Stopped" : "Done"}. ${s.done} page steps.${failed}${hosts.length ? ` Sent text to ${hosts.join(", ")}.` : ""}`,
+      );
+    } catch (e) {
+      fail(e);
+      setStatus("");
+    } finally {
+      setRunning(false);
+      setProgress(null);
+      await loadPages().catch(fail);
+      if (pageRef.current) loadRegions(pageRef.current.id).catch(fail);
+    }
+  }
+
+  /** Saves regions; redoes lettering at once when nothing slow is out of date. Returns the saved regions. */
+  async function commit(next: Region[], label: string): Promise<Region[] | null> {
+    if (!page) return null;
+    setRegions(next);
+    try {
+      await api.editRegions(page.id, label, next);
+      return await afterEdit(page.id);
+    } catch (e) {
+      fail(e);
+      loadRegions(page.id).catch(fail);
+      return null;
+    }
+  }
+
+  /** Reloads after an edit and redoes the page at once if only quick local steps are out of date. */
+  async function afterEdit(id: number) {
+    await loadUndo();
+    const [fresh, saved] = await Promise.all([loadPages(), loadRegions(id)]);
+    const pg = fresh.find((p) => p.id === id);
+    const quick = pg && pg.status.slice(0, 3).every((s) => s === "ok") && pg.status[4] !== "none";
+    if (quick && !running && pg.status.slice(3).some((s) => s !== "ok")) run({ pages: [id] });
+    return saved;
+  }
+
+  async function doUndo(redo: boolean) {
+    try {
+      const r = await api.undo(redo);
+      await loadUndo();
+      if (r) {
+        setStatus(`${redo ? "Redid" : "Undid"}: ${r[1]}`);
+        setPageId(r[0]);
+        await afterEdit(r[0]);
+      }
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  // Keyboard shortcuts, except while typing.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if (typing) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        doUndo(e.shiftKey);
+      } else if (mod && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        doUndo(true);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selected != null) {
+        commit(
+          regions.filter((r) => r.id !== selected),
+          "Delete region",
+        );
+        setSelected(null);
+      } else if (e.key === "PageDown" || e.key === "PageUp") {
+        const i = pages.findIndex((p) => p.id === pageId);
+        const n = pages[i + (e.key === "PageDown" ? 1 : -1)];
+        if (n) setPageId(n.id);
+      } else if (!mod) {
+        const t = { v: "select", r: "draw", b: "mask-add", e: "mask-erase" }[e.key] as Tool | undefined;
+        if (t) setTool(t);
+        if (e.key === "f") canvas.current?.fit();
+        if (e.key === "Escape") setSelected(null);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
+  const shownLayer: Layer = layer ?? (page && page.status[4] !== "none" ? "output" : "original");
+  const image = useMemo(() => {
+    if (!page) return null;
+    if (shownLayer === "output" && page.status[4] !== "none") return projectFile("output", page.seq, "png", page.version);
+    if (shownLayer === "clean" && page.status[3] !== "none") return projectFile("clean", page.seq, "png", page.version);
+    return pageImage(page);
+  }, [page, shownLayer]);
+  const mask = page && page.status[0] !== "none" ? projectFile("masks", page.seq, "png", page.version) : null;
+
+  async function addPages() {
+    const r = await open({
+      multiple: true,
+      filters: [{ name: "Manga pages", extensions: ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar"] }],
+    });
+    if (!r) return;
+    setStatus("Importing…");
+    try {
+      const rep = await api.addPages(Array.isArray(r) ? r : [r]);
+      setStatus(`Added ${rep.pages} pages.${rep.warnings.length ? ` ${rep.warnings.join(" ")}` : ""}`);
+      loadPages();
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  const local = project.profile.local_only || project.profile.translate.backend === "llama-server";
+  return (
+    <>
+      <div className="topbar">
+        <button onClick={onClose} title="Back to projects">
+          ←
+        </button>
+        <strong>{project.name}</strong>
+        <span
+          className={`badge ${local ? "local" : "remote"}`}
+          title={plan?.sends_images ? "Text and page pictures are sent for translation" : undefined}
+        >
+          {local ? "Stays on this computer" : `Text goes to ${plan?.translate ?? project.profile.translate.backend}`}
+        </span>
+        <button className="link" onClick={() => setDialog("profile")}>
+          {project.profile.name}
+        </button>
+        <span className="grow" />
+        {running ? (
+          <button className="danger" onClick={() => api.cancel()}>
+            Stop
+          </button>
+        ) : (
+          <>
+            <button className="primary" disabled={!pages.length} onClick={() => run()}>
+              Translate all
+            </button>
+            <button disabled={!page} onClick={() => run({ pages: [page!.id] })}>
+              This page
+            </button>
+            <select
+              value=""
+              disabled={!page}
+              title="Redo a step and everything after it, for this page"
+              onChange={(e) => run({ pages: [page!.id], from: e.target.value as Stage })}
+            >
+              <option value="">Redo from…</option>
+              {STAGES.map((s) => (
+                <option key={s} value={s}>
+                  {STAGE_NAMES[s]}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+        <button disabled={running} onClick={addPages}>
+          Add pages
+        </button>
+        <button disabled={!pages.length} onClick={() => setDialog("export")}>
+          Export
+        </button>
+        <button onClick={onSettings}>Settings</button>
+      </div>
+      <div className="editor">
+        <div className="thumbs">
+          {pages.map((p) => (
+            <div key={p.id} className={`thumb ${p.id === pageId ? "on" : ""}`} onClick={() => setPageId(p.id)}>
+              <img
+                loading="lazy"
+                src={p.status[4] === "ok" ? projectFile("output", p.seq, "png", p.version) : pageImage(p)}
+                alt={`Page ${p.seq}`}
+              />
+              <div className="dots" title={STAGES.map((s, i) => `${STAGE_NAMES[s]}: ${p.status[i]}`).join("\n")}>
+                <span className="small" style={{ marginRight: 4 }}>
+                  {p.seq}
+                </span>
+                {p.status.map((s, i) => (
+                  <span key={i} className={`dot ${s}`} />
+                ))}
+                {p.issues > 0 && (
+                  <span className="issue" style={{ marginLeft: "auto" }} title={`${p.issues} to check`}>
+                    ⚑{p.issues}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+          {!pages.length && <span className="muted small">No pages.</span>}
+        </div>
+        <div className="center">
+          <div className="toolbar">
+            {(["original", "clean", "output"] as Layer[]).map((l) => (
+              <button key={l} className={shownLayer === l ? "on" : ""} onClick={() => setLayer(l)}>
+                {{ original: "Original", clean: "Cleaned", output: "Translated" }[l]}
+              </button>
+            ))}
+            <span style={{ width: 12 }} />
+            {(
+              [
+                ["select", "Select", "V"],
+                ["draw", "New box", "R"],
+                ["mask-add", "Paint mask", "B"],
+                ["mask-erase", "Erase mask", "E"],
+              ] as [Tool, string, string][]
+            ).map(([t, n, k]) => (
+              <button key={t} className={tool === t ? "on" : ""} onClick={() => setTool(t)} title={`${n} (${k})`}>
+                {n}
+              </button>
+            ))}
+            {(tool === "mask-add" || tool === "mask-erase") && (
+              <label className="row small">
+                Brush
+                <input type="range" min={3} max={80} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
+              </label>
+            )}
+            <span className="grow" />
+            <label className="check small">
+              <input type="checkbox" checked={showBoxes} onChange={(e) => setShowBoxes(e.target.checked)} />
+              Boxes
+            </label>
+            <label className="check small">
+              <input type="checkbox" checked={showMask} onChange={(e) => setShowMask(e.target.checked)} />
+              Mask
+            </label>
+            <button onClick={() => canvas.current?.zoom(1 / 1.25)} title="Zoom out">
+              −
+            </button>
+            <button onClick={() => canvas.current?.fit()} title="Fit (F)">
+              Fit
+            </button>
+            <button onClick={() => canvas.current?.zoom(1.25)} title="Zoom in">
+              +
+            </button>
+            <span style={{ width: 8 }} />
+            <button disabled={!undo.undo} onClick={() => doUndo(false)} title={undo.undo ? `Undo ${undo.undo} (Ctrl+Z)` : "Undo"}>
+              Undo
+            </button>
+            <button disabled={!undo.redo} onClick={() => doUndo(true)} title={undo.redo ? `Redo ${undo.redo} (Ctrl+Y)` : "Redo"}>
+              Redo
+            </button>
+          </div>
+          {page ? (
+            <PageCanvas
+              handle={canvas}
+              width={page.width}
+              height={page.height}
+              image={image}
+              mask={mask}
+              showMask={showMask}
+              showBoxes={showBoxes}
+              regions={regions}
+              selected={selected}
+              tool={tool}
+              brush={brush}
+              onSelect={(id) => {
+                setSelected(id);
+                if (id != null) setSide("regions");
+              }}
+              onBox={(id, bbox) =>
+                commit(
+                  regions.map((r) => (r.id === id ? { ...r, bbox } : r)),
+                  "Move region",
+                )
+              }
+              onCreate={(bbox) => {
+                const r: Region = {
+                  id: -Date.now(),
+                  page_id: page.id,
+                  seq: 0,
+                  kind: "bubble_text",
+                  bbox,
+                  bubble: null,
+                  direction: "v",
+                  skip: false,
+                  edited: true,
+                  source_text: "",
+                  ocr_conf: null,
+                  target_text: "",
+                  source_edited: false,
+                  target_edited: false,
+                  style: {},
+                  review: null,
+                };
+                const old = new Set(regions.map((x) => x.id));
+                setSelected(null);
+                setTool("select");
+                // The new box becomes the selection once it has its real ID.
+                commit([...regions, r], "Add region").then((saved) => {
+                  const added = saved?.find((x) => !old.has(x.id));
+                  if (added) setSelected(added.id);
+                });
+              }}
+              onMask={(png) =>
+                api
+                  .setMask(page.id, png)
+                  .then(() => afterEdit(page.id))
+                  .catch(fail)
+              }
+            />
+          ) : (
+            <div className="canvas-wrap" />
+          )}
+          <div className="status-line">
+            {error ? (
+              <span className="error" onClick={() => setError(null)} title="Click to dismiss">
+                {error}
+              </span>
+            ) : progress ? (
+              <div className="row">
+                <span>
+                  {STAGE_NAMES[progress.stage]}
+                  {progress.place ? ` (${progress.place})` : ""}: {progress.done} of {progress.total}
+                </span>
+                <div className="progress grow">
+                  <div style={{ width: `${(100 * progress.done) / Math.max(1, progress.total)}%` }} />
+                </div>
+              </div>
+            ) : (
+              <span>{status}</span>
+            )}
+          </div>
+        </div>
+        <div className="side">
+          <div className="tabs" style={{ padding: "0 8px" }}>
+            <button className={side === "regions" ? "on" : ""} onClick={() => setSide("regions")}>
+              Text {page ? `· page ${page.seq}` : ""}
+            </button>
+            <button className={side === "glossary" ? "on" : ""} onClick={() => setSide("glossary")}>
+              Glossary & names
+            </button>
+          </div>
+          <div className="side-body">
+            {side === "regions" && page && (
+              <RegionPanel
+                page={page}
+                regions={regions}
+                selected={selected}
+                busy={running}
+                onSelect={setSelected}
+                onCommit={commit}
+                onRetranslate={async (id) => {
+                  setStatus("Translating one line…");
+                  try {
+                    await api.retranslate(page.id, id);
+                    await loadRegions(page.id);
+                    await loadUndo();
+                    setStatus("New translation ready.");
+                    run({ pages: [page.id], until: "typeset" });
+                  } catch (e) {
+                    fail(e);
+                    setStatus("");
+                  }
+                }}
+              />
+            )}
+            {side === "glossary" && <GlossaryPanel busy={running} onError={fail} onChanged={() => loadPages()} />}
+          </div>
+        </div>
+      </div>
+      {dialog === "export" && <ExportDialog onClose={() => setDialog(null)} onDone={setStatus} />}
+      {dialog === "profile" && (
+        <ProfileDialog
+          profile={project.profile}
+          onClose={() => setDialog(null)}
+          onSaved={(p) => {
+            onProfile(p);
+            setDialog(null);
+            loadPages();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+const FORMATS: [ExportFormat, string][] = [
+  ["cbz", "CBZ comic archive"],
+  ["pdf", "PDF"],
+  ["png", "Folder of PNG pictures"],
+  ["jpg", "Folder of JPG pictures"],
+  ["webp", "Folder of WebP pictures"],
+  ["txt", "Script as text"],
+  ["json", "Script as JSON"],
+];
+
+function ExportDialog({ onClose, onDone }: { onClose: () => void; onDone: (s: string) => void }) {
+  const [format, setFormat] = useState<ExportFormat>("cbz");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setError(null);
+    const folder = ["png", "jpg", "webp"].includes(format);
+    const dest = folder
+      ? await open({ directory: true, title: "Export into this folder" })
+      : await save({ filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+    if (typeof dest !== "string") return;
+    setBusy(true);
+    try {
+      const r = await api.exportProject(format, dest);
+      onDone(
+        `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${r.originals.join(", ")} are not translated yet and were exported as they are.` : ""}`,
+      );
+      onClose();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="card modal">
+        <h2>Export</h2>
+        {FORMATS.map(([f, n]) => (
+          <label key={f} className="check">
+            <input type="radio" checked={format === f} onChange={() => setFormat(f)} />
+            {n}
+          </label>
+        ))}
+        {error && <div className="error">{error}</div>}
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button onClick={onClose}>Cancel</button>
+          <button className="primary" disabled={busy} onClick={go}>
+            {busy ? "Exporting…" : "Choose where…"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProfileDialog({
+  profile,
+  onClose,
+  onSaved,
+}: {
+  profile: Profile;
+  onClose: () => void;
+  onSaved: (p: Profile) => void;
+}) {
+  const [p, setP] = useState<Profile>(structuredClone(profile));
+  const [all, setAll] = useState<Profile[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.profiles().then(setAll);
+  }, []);
+  async function apply() {
+    try {
+      await api.setProjectProfile(p);
+      onSaved(p);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  return (
+    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="card modal" style={{ width: "min(760px, 94vw)" }}>
+        <div className="row">
+          <h2 className="grow">This project's settings</h2>
+          <select
+            value=""
+            onChange={(e) => {
+              const n = all.find((x) => x.name === e.target.value);
+              if (n) setP(structuredClone(n));
+            }}
+          >
+            <option value="">Start from a profile…</option>
+            {all.map((x) => (
+              <option key={x.name}>{x.name}</option>
+            ))}
+          </select>
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>
+          Changes apply to this project only. Pages whose results depend on a changed setting are marked out of date.
+        </p>
+        <ProfileForm value={p} onChange={setP} />
+        {error && <div className="error">{error}</div>}
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button onClick={onClose}>Cancel</button>
+          <button className="primary" onClick={apply}>
+            Apply
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

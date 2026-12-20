@@ -1,0 +1,639 @@
+//! The desktop app: commands that connect the React front end to `mt-core`.
+
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+use base64::Engine as _;
+use mt_core::{
+    export::{self, Format},
+    import,
+    runner::Status,
+    Character, Engine, Event, Profile, ProfileStore, Project, Region, RunOptions, Stage, Term,
+};
+use mt_models::{home_dir, Kind};
+use serde::{Deserialize, Serialize};
+use tauri::{
+    http::{header, Request, Response, StatusCode},
+    AppHandle, Emitter, Manager, State,
+};
+use tokio_util::sync::CancellationToken;
+
+type Res<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn chain(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+struct App {
+    engine: Arc<Engine>,
+    project: Mutex<Option<Arc<Project>>>,
+    /// The job that Cancel stops: a run, import, download or request.
+    cancel: Mutex<Option<CancellationToken>>,
+}
+
+impl App {
+    fn project(&self) -> Res<Arc<Project>> {
+        self.project.lock().unwrap().clone().ok_or_else(|| "No project is open.".into())
+    }
+
+    fn start_job(&self) -> Res<CancellationToken> {
+        let mut c = self.cancel.lock().unwrap();
+        if c.as_ref().is_some_and(|t| !t.is_cancelled()) {
+            return Err("Another job is still running. Wait for it or cancel it.".into());
+        }
+        let t = CancellationToken::new();
+        *c = Some(t.clone());
+        Ok(t)
+    }
+
+    fn end_job(&self, _t: &CancellationToken) {
+        // Only one job can hold the slot, so the finishing one owns it.
+        *self.cancel.lock().unwrap() = None;
+    }
+
+    fn profiles(&self) -> ProfileStore {
+        ProfileStore::new(&self.engine.home)
+    }
+}
+
+/// Clears the job slot even if the job fails or panics.
+struct Job<'a>(&'a App, CancellationToken);
+
+impl Drop for Job<'_> {
+    fn drop(&mut self) {
+        self.0.end_job(&self.1);
+    }
+}
+
+fn job(app: &App) -> Res<Job<'_>> {
+    Ok(Job(app, app.start_job()?))
+}
+
+// ---------------------------------------------------------------- projects
+
+#[derive(Serialize)]
+struct ProjectInfo {
+    dir: String,
+    name: String,
+    profile: Profile,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Recent {
+    dir: String,
+    name: String,
+}
+
+fn recent_file(home: &Path) -> PathBuf {
+    home.join("recent.json")
+}
+
+fn remember(home: &Path, p: &Project) {
+    let f = recent_file(home);
+    let mut v: Vec<Recent> =
+        std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let dir = p.dir().to_string_lossy().into_owned();
+    v.retain(|r| r.dir != dir);
+    v.insert(0, Recent { dir, name: p.name() });
+    v.truncate(20);
+    let _ = std::fs::write(f, serde_json::to_string_pretty(&v).unwrap_or_default());
+}
+
+#[tauri::command]
+fn recent(app: State<App>) -> Vec<Recent> {
+    let v: Vec<Recent> = std::fs::read_to_string(recent_file(&app.engine.home))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    v.into_iter().filter(|r| Path::new(&r.dir).join("project.db").is_file()).collect()
+}
+
+fn info(p: &Project) -> Res<ProjectInfo> {
+    Ok(ProjectInfo { dir: p.dir().to_string_lossy().into(), name: p.name(), profile: p.profile().map_err(chain)? })
+}
+
+fn set_open(app: &App, p: Project) -> Res<ProjectInfo> {
+    remember(&app.engine.home, &p);
+    let i = info(&p)?;
+    *app.project.lock().unwrap() = Some(Arc::new(p));
+    Ok(i)
+}
+
+#[tauri::command]
+fn open_project(app: State<App>, dir: String) -> Res<ProjectInfo> {
+    set_open(&app, Project::open(Path::new(&dir)).map_err(chain)?)
+}
+
+#[tauri::command]
+fn close_project(app: State<App>) {
+    *app.project.lock().unwrap() = None;
+}
+
+#[tauri::command]
+async fn create_project(
+    handle: AppHandle,
+    app: State<'_, App>,
+    inputs: Vec<String>,
+    dir: String,
+    profile: String,
+) -> Res<ProjectInfo> {
+    let profile = app.profiles().find(&profile).map_err(chain)?;
+    let dir = PathBuf::from(dir);
+    if dir.exists() && dir.read_dir().map_err(err)?.next().is_some() {
+        return Err(format!("{} is not empty. Choose a new folder name.", dir.display()));
+    }
+    let j = job(&app)?;
+    let cancel = j.1.clone();
+    let pdfium = app.engine.pdfium();
+    let inputs: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    let d = dir.clone();
+    let (p, report) = tauri::async_runtime::spawn_blocking(move || {
+        let p = Project::create(&d, &profile)?;
+        let r = import::import(&p, &inputs, pdfium.as_deref(), &cancel, &mut |n| {
+            let _ = handle.emit("import", n);
+        });
+        match r {
+            Ok(r) => Ok((p, r)),
+            Err(e) => {
+                drop(p);
+                // Only the folder just made for this project is removed.
+                let _ = std::fs::remove_dir_all(&d);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(err)?
+    .map_err(chain)?;
+    drop(j);
+    let _ = report;
+    set_open(&app, p)
+}
+
+#[tauri::command]
+async fn add_pages(handle: AppHandle, app: State<'_, App>, inputs: Vec<String>) -> Res<import::Report> {
+    let p = app.project()?;
+    let j = job(&app)?;
+    let cancel = j.1.clone();
+    let pdfium = app.engine.pdfium();
+    let inputs: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        import::import(&p, &inputs, pdfium.as_deref(), &cancel, &mut |n| {
+            let _ = handle.emit("import", n);
+        })
+    })
+    .await
+    .map_err(err)?
+    .map_err(chain)
+}
+
+#[derive(Serialize)]
+struct PageInfo {
+    id: i64,
+    seq: i64,
+    width: u32,
+    height: u32,
+    strip: Option<i64>,
+    mask_edited: bool,
+    status: [Status; 5],
+    errors: Vec<Option<String>>,
+    /// Changes whenever a stage writes a new picture, to refresh the canvas.
+    version: String,
+    /// Path of the page picture, relative to the project.
+    image: String,
+    issues: usize,
+}
+
+#[tauri::command]
+fn pages(app: State<App>) -> Res<Vec<PageInfo>> {
+    let p = app.project()?;
+    let prof = p.profile().map_err(chain)?;
+    let status = app.engine.status(&p, &prof).map_err(chain)?;
+    let mut out = Vec::new();
+    for (pg, (_, s)) in p.pages().map_err(chain)?.into_iter().zip(status) {
+        let mut version = String::new();
+        let mut errors = Vec::new();
+        for st in Stage::ALL {
+            let o = p.output(pg.id, st).map_err(chain)?;
+            if let Some(o) = &o {
+                version.push_str(&o.finished_at);
+            }
+            errors.push(o.and_then(|o| o.error));
+        }
+        let issues = if s[4] == Status::None {
+            0
+        } else {
+            p.regions(pg.id).map_err(chain)?.iter().map(|r| r.issues(&prof).len()).sum()
+        };
+        out.push(PageInfo {
+            id: pg.id,
+            seq: pg.seq,
+            width: pg.width,
+            height: pg.height,
+            strip: pg.strip,
+            mask_edited: pg.mask_edited,
+            status: s,
+            errors,
+            version: mt_core::util::sha256(version.as_bytes())[..12].to_string(),
+            image: pg.prepared_path.clone().unwrap_or(pg.source_path.clone()).replace('\\', "/"),
+            issues,
+        });
+    }
+    Ok(out)
+}
+
+#[derive(Serialize)]
+struct RegionView {
+    #[serde(flatten)]
+    region: Region,
+    issues: Vec<String>,
+}
+
+#[tauri::command]
+fn regions(app: State<App>, page: i64) -> Res<Vec<RegionView>> {
+    let p = app.project()?;
+    let prof = p.profile().map_err(chain)?;
+    Ok(p.regions(page)
+        .map_err(chain)?
+        .into_iter()
+        .map(|r| RegionView { issues: r.issues(&prof), region: r })
+        .collect())
+}
+
+/// Replaces a page's regions with the edited list, marking what the user changed.
+#[tauri::command]
+fn edit_regions(app: State<App>, page: i64, label: String, regions: Vec<Region>) -> Res<()> {
+    let p = app.project()?;
+    p.edit(page, &label, move |v| {
+        let old = std::mem::take(v);
+        for (i, mut r) in regions.into_iter().enumerate() {
+            match old.iter().position(|o| o.id == r.id && r.id > 0) {
+                Some(k) => {
+                    let o = &old[k];
+                    r.edited |= o.bbox != r.bbox || o.kind != r.kind || k != i;
+                    r.source_edited |= o.source_text != r.source_text;
+                    r.target_edited |= o.target_text != r.target_text;
+                    // Bookkeeping the front end does not own.
+                    r.ocr_conf = if r.source_edited { None } else { o.ocr_conf };
+                    r.bubble = o.bubble;
+                }
+                None => {
+                    r.id = 0;
+                    r.edited = true;
+                    r.source_edited = !r.source_text.is_empty();
+                    r.target_edited = !r.target_text.is_empty();
+                }
+            }
+            r.page_id = page;
+            v.push(r);
+        }
+        Ok(())
+    })
+    .map_err(chain)
+}
+
+#[tauri::command]
+fn set_mask(app: State<App>, page: i64, png: String) -> Res<()> {
+    let b64 = png.split_once(',').map_or(png.as_str(), |(_, b)| b);
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(err)?;
+    app.project()?.edit_mask(page, &bytes).map_err(chain)
+}
+
+#[derive(Serialize)]
+struct UndoState {
+    undo: Option<String>,
+    redo: Option<String>,
+}
+
+#[tauri::command]
+fn undo(app: State<App>, redo: bool) -> Res<Option<(i64, String)>> {
+    app.project()?.undo(redo).map_err(chain)
+}
+
+#[tauri::command]
+fn undo_state(app: State<App>) -> Res<UndoState> {
+    let (undo, redo) = app.project()?.undo_state().map_err(chain)?;
+    Ok(UndoState { undo, redo })
+}
+
+// --------------------------------------------------------------------- runs
+
+#[derive(Deserialize)]
+struct RunRequest {
+    pages: Option<Vec<i64>>,
+    from: Option<Stage>,
+    until: Option<Stage>,
+}
+
+#[tauri::command]
+async fn run_pipeline(handle: AppHandle, app: State<'_, App>, req: RunRequest) -> Res<mt_core::runner::Summary> {
+    let p = app.project()?;
+    let j = job(&app)?;
+    let h = handle.clone();
+    let on = Arc::new(move |e: Event| {
+        let _ = h.emit("run", &e);
+    });
+    let opt = RunOptions { pages: req.pages, from: req.from, until: req.until };
+    app.engine.run(p, opt, j.1.clone(), on).await.map_err(chain)
+}
+
+#[tauri::command]
+fn cancel(app: State<App>) {
+    if let Some(t) = app.cancel.lock().unwrap().as_ref() {
+        t.cancel();
+    }
+}
+
+#[tauri::command]
+async fn retranslate(app: State<'_, App>, page: i64, region: i64) -> Res<String> {
+    let p = app.project()?;
+    let j = job(&app)?;
+    app.engine.retranslate(&p, page, region, j.1.clone()).await.map_err(chain)
+}
+
+/// What the run bar shows for each stage before a run.
+#[derive(Serialize)]
+struct Plan {
+    /// "This computer" or the host text is sent to.
+    translate: String,
+    sends_images: bool,
+    missing: Vec<String>,
+}
+
+#[tauri::command]
+fn plan(app: State<App>, profile: Profile) -> Res<Plan> {
+    let host = profile.translate.remote_host().map_err(chain)?;
+    Ok(Plan {
+        sends_images: host.is_some() && profile.translate.include_page_image,
+        translate: host.unwrap_or_else(|| "This computer".into()),
+        missing: app.engine.missing(&profile).map_err(chain)?,
+    })
+}
+
+#[tauri::command]
+fn set_project_profile(app: State<App>, profile: Profile) -> Res<()> {
+    app.project()?.set_profile(&profile).map_err(chain)
+}
+
+#[tauri::command]
+fn export_project(app: State<App>, format: Format, dest: String) -> Res<export::Report> {
+    let p = app.project()?;
+    export::export(&p, format, Path::new(&dest), &mut |_| {}).map_err(chain)
+}
+
+// ------------------------------------------------- glossary and characters
+
+#[tauri::command]
+fn glossary(app: State<App>) -> Res<Vec<Term>> {
+    app.project()?.glossary().map_err(chain)
+}
+
+#[tauri::command]
+fn set_glossary(app: State<App>, terms: Vec<Term>) -> Res<()> {
+    app.project()?.set_glossary(&terms).map_err(chain)
+}
+
+#[tauri::command]
+fn characters(app: State<App>) -> Res<Vec<Character>> {
+    app.project()?.characters().map_err(chain)
+}
+
+#[tauri::command]
+fn set_characters(app: State<App>, characters: Vec<Character>) -> Res<()> {
+    app.project()?.set_characters(&characters).map_err(chain)
+}
+
+#[tauri::command]
+async fn suggest_terms(app: State<'_, App>) -> Res<Vec<Term>> {
+    let p = app.project()?;
+    let j = job(&app)?;
+    app.engine.suggest_terms(&p, j.1.clone()).await.map_err(chain)
+}
+
+// ----------------------------------------------------------------- settings
+
+#[tauri::command]
+fn profiles(app: State<App>) -> Vec<Profile> {
+    app.profiles().list()
+}
+
+#[tauri::command]
+fn starter_names() -> Vec<String> {
+    ProfileStore::starters().into_iter().map(|p| p.name).collect()
+}
+
+#[tauri::command]
+fn save_profile(app: State<App>, profile: Profile) -> Res<()> {
+    app.profiles().save(&profile).map_err(chain)
+}
+
+#[tauri::command]
+fn delete_profile(app: State<App>, name: String) -> Res<()> {
+    app.profiles().delete(&name).map_err(chain)
+}
+
+#[tauri::command]
+fn fonts(app: State<App>) -> Vec<String> {
+    app.engine.fonts()
+}
+
+#[derive(Serialize)]
+struct ModelView {
+    id: String,
+    name: String,
+    stage: Kind,
+    license: String,
+    license_url: String,
+    note: String,
+    size: u64,
+    min_memory_gb: f32,
+    hosts: Vec<String>,
+    installed: bool,
+}
+
+#[tauri::command]
+fn models(app: State<App>) -> Vec<ModelView> {
+    let s = &app.engine.store;
+    s.entries()
+        .iter()
+        .map(|e| ModelView {
+            id: e.id.clone(),
+            name: e.name.clone(),
+            stage: e.stage,
+            license: e.license.clone(),
+            license_url: e.license_url.clone(),
+            note: e.note.clone(),
+            size: e.size(),
+            min_memory_gb: e.min_memory_gb,
+            hosts: e.files.iter().map(|f| f.host().to_string()).collect(),
+            installed: s.is_installed(&e.id),
+        })
+        .collect()
+}
+
+/// The front end shows the licence, host and size and asks before calling this.
+#[tauri::command]
+async fn download_model(handle: AppHandle, app: State<'_, App>, id: String) -> Res<()> {
+    let j = job(&app)?;
+    app.engine
+        .store
+        .download(&id, &j.1, |p| {
+            let _ = handle.emit("download", &p);
+        })
+        .await
+        .map_err(chain)
+}
+
+#[tauri::command]
+fn verify_model(app: State<App>, id: String) -> Res<()> {
+    app.engine.store.verify(&id).map_err(chain)
+}
+
+#[tauri::command]
+fn delete_model(app: State<App>, id: String) -> Res<()> {
+    app.engine.store.delete(&id).map_err(chain)
+}
+
+#[tauri::command]
+fn key_exists(app: State<App>, reference: String) -> bool {
+    app.engine.secrets.exists(&reference)
+}
+
+/// Stores a key typed by the user. An empty value deletes it.
+#[tauri::command]
+fn set_key(app: State<App>, reference: String, value: String) -> Res<()> {
+    app.engine.secrets.set(&reference, &value).map_err(err)
+}
+
+#[derive(Serialize)]
+struct AppInfo {
+    version: &'static str,
+    home: String,
+    pdf: bool,
+}
+
+#[tauri::command]
+fn app_info(app: State<App>) -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        home: app.engine.home.to_string_lossy().into(),
+        pdf: app.engine.pdfium().is_some(),
+    }
+}
+
+/// A free folder name for a new project next to its first input.
+#[tauri::command]
+fn suggest_dir(input: String) -> String {
+    let p = Path::new(&input);
+    let parent = p.parent().unwrap_or(Path::new("."));
+    let stem = if p.is_dir() { p.file_name() } else { p.file_stem() }.unwrap_or_default().to_string_lossy();
+    let mut d = parent.join(format!("{stem} project"));
+    let mut n = 2;
+    while d.exists() {
+        d = parent.join(format!("{stem} project {n}"));
+        n += 1;
+    }
+    d.to_string_lossy().into()
+}
+
+// ------------------------------------------------------------ page pictures
+
+/// Serves `mtl://localhost/<folder>/<file>` from the open project, and
+/// nothing else: no other folder, no file outside it.
+fn serve(app: &App, req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let reply = |status: StatusCode, body: Vec<u8>, kind: &str| {
+        Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, kind)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Cow::Owned(body))
+            .unwrap()
+    };
+    let not_found = || reply(StatusCode::NOT_FOUND, vec![], "text/plain");
+    let Ok(project) = app.project() else { return not_found() };
+    let path = req.uri().path().trim_start_matches('/');
+    let Some((folder, file)) = path.split_once('/') else { return not_found() };
+    let ok_folder = ["source", "prepared", "masks", "clean", "output"].contains(&folder);
+    let (stem, ext) = file.rsplit_once('.').unwrap_or_default();
+    let kind = match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        _ => "",
+    };
+    if !ok_folder || kind.is_empty() || stem.len() != 4 || !stem.bytes().all(|b| b.is_ascii_digit()) {
+        return not_found();
+    }
+    match std::fs::read(project.dir().join(folder).join(file)) {
+        Ok(b) => reply(StatusCode::OK, b, kind),
+        Err(_) => not_found(),
+    }
+}
+
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("MTL_LOG")
+                .unwrap_or_else(|_| "warn,ort=error,fontdb=error".into()),
+        )
+        .try_init();
+    let engine = match Engine::new(home_dir()) {
+        Ok(e) => Arc::new(e),
+        Err(e) => {
+            eprintln!("The app could not start: {e:#}");
+            std::process::exit(1);
+        }
+    };
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(App { engine, project: Mutex::default(), cancel: Mutex::default() })
+        .register_uri_scheme_protocol("mtl", |ctx, req| serve(&ctx.app_handle().state::<App>(), &req))
+        .invoke_handler(tauri::generate_handler![
+            recent,
+            open_project,
+            close_project,
+            create_project,
+            add_pages,
+            pages,
+            regions,
+            edit_regions,
+            set_mask,
+            undo,
+            undo_state,
+            run_pipeline,
+            cancel,
+            retranslate,
+            plan,
+            set_project_profile,
+            export_project,
+            glossary,
+            set_glossary,
+            characters,
+            set_characters,
+            suggest_terms,
+            profiles,
+            starter_names,
+            save_profile,
+            delete_profile,
+            fonts,
+            models,
+            download_model,
+            verify_model,
+            delete_model,
+            key_exists,
+            set_key,
+            app_info,
+            suggest_dir,
+        ])
+        .run(tauri::generate_context!())
+        .expect("the app window could not open");
+}

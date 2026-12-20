@@ -17,7 +17,7 @@ for lock in (ROOT / "Cargo.lock", ROOT / "app/src-tauri/Cargo.lock"):
             if src != "registry+https://github.com/rust-lang/crates.io-index":
                 print("NOT FROM CRATES.IO:", p["name"], src)
             pk.append(("crates.io", p["name"], p["version"]))
-nl = ROOT / "app/ui/package-lock.json"
+nl = ROOT / "app/package-lock.json"
 if nl.exists():
     for k, v in json.loads(nl.read_text(encoding="utf-8"))["packages"].items():
         if k:

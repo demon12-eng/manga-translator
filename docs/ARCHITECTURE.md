@@ -7,7 +7,7 @@ crates/
   typeset/    text layout and drawing (cosmic-text + tiny-skia)
   core/       project database, import, stages, runner, export
   cli/        the `mtl` command
-app/          desktop app (Tauri 2 + React), not built yet
+app/          desktop app: src-tauri/ (Rust commands), ui/ (React + Konva)
 registry/     models.toml: every downloadable file, pinned
 prompts/      translation prompt templates (user copies in ~/.manga-translator/prompts win)
 profiles/     starter profiles
@@ -80,3 +80,20 @@ What each hash covers:
   breaks after a hyphen or a stranded short word are avoided unless that costs
   more than a fifth of the size. Text that still does not fit is set at the
   minimum size and flagged.
+
+## Desktop app
+
+- `app/src-tauri/src/lib.rs` holds one `Engine` and the open `Project`, and
+  exposes them as commands (`pages`, `regions`, `edit_regions`, `set_mask`,
+  `run_pipeline`, `undo`, `export_project`, `download_model` and so on). One
+  job runs at a time; **Stop** cancels it.
+- Run progress, import counts and download progress arrive as `run`, `import`
+  and `download` events.
+- Page pictures are served by the `mtl://` protocol (`http://mtl.localhost/` on
+  Windows) from the open project's `source`, `prepared`, `masks`, `clean` and
+  `output` folders only, and only files named `NNNN.png|jpg|webp|avif`.
+- The front end (`app/ui/src`): `Home`, `Editor` (thumbnails with stage dots,
+  `PageCanvas` with page, mask and box layers, `RegionPanel`, `GlossaryPanel`),
+  `Settings` and `ProfileForm`. After an edit the editor re-runs the page at
+  once if only inpainting or lettering are out of date; anything that needs OCR
+  or the translator waits for the user.

@@ -17,9 +17,36 @@ for trying things.
 The tests need no models or network. To try the real pipeline, install models
 with `mtl models download <id>` and run `mtl run <folder of pages>`.
 
+## Desktop app
+
+```powershell
+cd app
+```
+
+```powershell
+npm ci
+```
+
+```powershell
+npx tauri dev
+```
+
+`tauri dev` serves the front end from Vite with hot reload. `npx tauri build
+--no-bundle` makes the release program in `target/release`. To drive a running
+app from a script, start it with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and use
+the Chrome DevTools Protocol on that port.
+
 ## Before adding a dependency
 
-Run the audit after `Cargo.lock` or `package-lock.json` changes:
+npm packages are pinned to exact versions and may not run install scripts
+(`app/.npmrc`). Lock first, audit, then install:
+
+```powershell
+npm install --package-lock-only --ignore-scripts
+```
+
+Run the audit after `Cargo.lock` or `app/package-lock.json` changes:
 
 ```powershell
 python -I tools/audit_deps.py

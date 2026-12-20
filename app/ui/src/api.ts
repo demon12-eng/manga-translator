@@ -1,0 +1,202 @@
+// Typed wrappers around the Rust commands in app/src-tauri/src/lib.rs.
+import { invoke } from "@tauri-apps/api/core";
+
+export type Stage = "detect" | "ocr" | "translate" | "inpaint" | "typeset";
+export const STAGES: Stage[] = ["detect", "ocr", "translate", "inpaint", "typeset"];
+export const STAGE_NAMES: Record<Stage, string> = {
+  detect: "Detect",
+  ocr: "OCR",
+  translate: "Translate",
+  inpaint: "Inpaint",
+  typeset: "Typeset",
+};
+export type Status = "none" | "ok" | "stale" | "failed";
+/** x, y, width, height in page pixels. */
+export type Box = [number, number, number, number];
+export type Kind = "bubble_text" | "free_text" | "sfx";
+export type Rgb = [number, number, number];
+
+export interface RegionStyle {
+  font?: string | null;
+  size_pt?: number | null;
+  align?: "left" | "center" | "right" | null;
+  color?: Rgb | null;
+  outline?: Rgb | null;
+  bold?: boolean | null;
+  italic?: boolean | null;
+}
+
+export interface Region {
+  id: number;
+  page_id: number;
+  seq: number;
+  kind: Kind;
+  bbox: Box;
+  bubble: Box | null;
+  direction: string;
+  skip: boolean;
+  edited: boolean;
+  source_text: string;
+  ocr_conf: number | null;
+  target_text: string;
+  source_edited: boolean;
+  target_edited: boolean;
+  style: RegionStyle;
+  review: string | null;
+  issues?: string[];
+}
+
+export interface PageInfo {
+  id: number;
+  seq: number;
+  width: number;
+  height: number;
+  strip: number | null;
+  mask_edited: boolean;
+  status: Status[];
+  errors: (string | null)[];
+  version: string;
+  image: string;
+  issues: number;
+}
+
+export interface Profile {
+  name: string;
+  source_lang: string;
+  target_lang: string;
+  local_only: boolean;
+  reading_order: "right-to-left" | "left-to-right";
+  detect: { model: string; mask_model: string; device: string; threshold: number };
+  ocr: { model: string; device: string };
+  translate: {
+    backend: "llama-server" | "openai-compat" | "anthropic" | "gemini";
+    model: string;
+    base_url?: string | null;
+    api_key_ref?: string | null;
+    prompt_style?: string | null;
+    pages_per_request: number;
+    include_page_image: boolean;
+    context_pages: number;
+    temperature: number;
+    concurrency: number;
+    use_gpu: boolean;
+    context_tokens: number;
+  };
+  inpaint: { model: string; device: string; mask_dilate_px: number };
+  typeset: { font: string; bold: boolean; uppercase: boolean; min_size_pt: number; max_size_pt: number };
+  import: { denoise: boolean; descreen: boolean; upscale_below_px: number; slice_long_strips: string };
+  style: { honorifics: "keep" | "adapt"; sfx: "leave" | "annotate" | "replace" };
+}
+
+export interface ProjectInfo {
+  dir: string;
+  name: string;
+  profile: Profile;
+}
+export interface Recent {
+  dir: string;
+  name: string;
+}
+export interface Term {
+  source: string;
+  target: string;
+  note: string;
+}
+export interface Character {
+  source_name: string;
+  target_name: string;
+  voice: string;
+}
+export interface Plan {
+  translate: string;
+  sends_images: boolean;
+  missing: string[];
+}
+export interface ModelView {
+  id: string;
+  name: string;
+  stage: string;
+  license: string;
+  license_url: string;
+  note: string;
+  size: number;
+  min_memory_gb: number;
+  hosts: string[];
+  installed: boolean;
+}
+export interface Summary {
+  done: number;
+  failed: [number, Stage, string][];
+  cancelled: boolean;
+  egress: Record<string, number>;
+}
+export type RunEvent =
+  | { type: "stage-started"; stage: Stage; total: number; place: string }
+  | { type: "page-done"; stage: Stage; page: number; done: number; total: number; error: string | null }
+  | { type: "stage-finished"; stage: Stage }
+  | { type: "finished"; failed: number; cancelled: boolean };
+export type ExportFormat = "png" | "jpg" | "webp" | "cbz" | "pdf" | "json" | "txt";
+
+export const api = {
+  appInfo: () => invoke<{ version: string; home: string; pdf: boolean }>("app_info"),
+  recent: () => invoke<Recent[]>("recent"),
+  openProject: (dir: string) => invoke<ProjectInfo>("open_project", { dir }),
+  closeProject: () => invoke<void>("close_project"),
+  createProject: (inputs: string[], dir: string, profile: string) =>
+    invoke<ProjectInfo>("create_project", { inputs, dir, profile }),
+  addPages: (inputs: string[]) => invoke<{ pages: number; warnings: string[] }>("add_pages", { inputs }),
+  suggestDir: (input: string) => invoke<string>("suggest_dir", { input }),
+  pages: () => invoke<PageInfo[]>("pages"),
+  regions: (page: number) => invoke<Region[]>("regions", { page }),
+  editRegions: (page: number, label: string, regions: Region[]) =>
+    invoke<void>("edit_regions", { page, label, regions }),
+  setMask: (page: number, png: string) => invoke<void>("set_mask", { page, png }),
+  undo: (redo: boolean) => invoke<[number, string] | null>("undo", { redo }),
+  undoState: () => invoke<{ undo: string | null; redo: string | null }>("undo_state"),
+  run: (req: { pages?: number[] | null; from?: Stage | null; until?: Stage | null }) =>
+    invoke<Summary>("run_pipeline", { req }),
+  cancel: () => invoke<void>("cancel"),
+  retranslate: (page: number, region: number) => invoke<string>("retranslate", { page, region }),
+  plan: (profile: Profile) => invoke<Plan>("plan", { profile }),
+  setProjectProfile: (profile: Profile) => invoke<void>("set_project_profile", { profile }),
+  exportProject: (format: ExportFormat, dest: string) =>
+    invoke<{ pages: number; originals: number[]; path: string }>("export_project", { format, dest }),
+  glossary: () => invoke<Term[]>("glossary"),
+  setGlossary: (terms: Term[]) => invoke<void>("set_glossary", { terms }),
+  characters: () => invoke<Character[]>("characters"),
+  setCharacters: (characters: Character[]) => invoke<void>("set_characters", { characters }),
+  suggestTerms: () => invoke<Term[]>("suggest_terms"),
+  profiles: () => invoke<Profile[]>("profiles"),
+  starterNames: () => invoke<string[]>("starter_names"),
+  saveProfile: (profile: Profile) => invoke<void>("save_profile", { profile }),
+  deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
+  fonts: () => invoke<string[]>("fonts"),
+  models: () => invoke<ModelView[]>("models"),
+  downloadModel: (id: string) => invoke<void>("download_model", { id }),
+  verifyModel: (id: string) => invoke<void>("verify_model", { id }),
+  deleteModel: (id: string) => invoke<void>("delete_model", { id }),
+  keyExists: (reference: string) => invoke<boolean>("key_exists", { reference }),
+  setKey: (reference: string, value: string) => invoke<void>("set_key", { reference, value }),
+};
+
+/** Address of a picture in the open project, served by the app's own protocol. */
+export function projectFile(folder: string, seq: number, ext = "png", version = ""): string {
+  const file = `${folder}/${String(seq).padStart(4, "0")}.${ext}`;
+  const base = navigator.userAgent.includes("Windows") ? "http://mtl.localhost/" : "mtl://localhost/";
+  return `${base}${file}${version ? `?v=${version}` : ""}`;
+}
+
+export function pageImage(p: PageInfo): string {
+  const [folder, file] = p.image.split("/");
+  const [stem, ext] = file.split(".");
+  // AVIF originals are shown through their decoded copy.
+  return projectFile(folder, Number(stem), ext, p.version);
+}
+
+export function size(bytes: number): string {
+  return bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1 << 20)))} MB`;
+}
+
+export function message(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}

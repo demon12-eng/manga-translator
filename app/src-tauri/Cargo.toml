@@ -1,0 +1,27 @@
+[package]
+name = "manga-translator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.94"
+
+[lib]
+name = "mt_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.1", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+mt-backends.workspace = true
+mt-core.workspace = true
+mt-models.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "=2.13.1", features = [] }
+tauri-plugin-dialog = "=2.9.0"
+tokio.workspace = true
+tokio-util.workspace = true
+tracing-subscriber.workspace = true
