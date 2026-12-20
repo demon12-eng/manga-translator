@@ -11,3 +11,4 @@ cosmic-text.workspace = true
 image.workspace = true
 tiny-skia.workspace = true
 serde.workspace = true
+hypher.workspace = true

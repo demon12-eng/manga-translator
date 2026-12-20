@@ -19,7 +19,7 @@ using your own API key.
 | OCR | Reads Japanese, vertical or horizontal, with manga-ocr. Short kana-only free text is tagged as a sound effect. | ONNX Runtime |
 | Translate | One request per page with the glossary, character sheet and the previous page as context. | Bundled llama.cpp server, or your own Ollama / LM Studio / OpenAI-compatible server, Anthropic or Gemini |
 | Inpaint | Flat fill on plain bubbles, LaMa where text sits on art or screentone. | ONNX Runtime |
-| Typeset | Fits the text to the bubble's real outline, balanced lines, comic lettering rules, vertical text for Japanese or Chinese. | This computer |
+| Typeset | Fits the text to the bubble's real outline, with line breaks where a reader pauses, shouts lettered large where the original is, and vertical text for Japanese or Chinese. See [docs/LETTERING.md](docs/LETTERING.md). | This computer |
 
 Every step saves its result in the project folder with a hash of its inputs, so
 a run can be stopped and continued, and an edit redoes only what depends on it.
@@ -120,5 +120,6 @@ See [THIRD_PARTY.md](THIRD_PARTY.md).
 - [CONTEXT.md](CONTEXT.md): state of the project, decisions and next steps
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pipeline works
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, testing and adding models
+- [docs/LETTERING.md](docs/LETTERING.md): the lettering rules and where they come from
 - [docs/SECURITY.md](docs/SECURITY.md): privacy, supply chain and the download audit
 - [Manga translator design document.md](Manga%20translator%20design%20document.md): the original design

@@ -13,3 +13,7 @@ keys.plaintext.json
 *.db-wal
 *.db-shm
 /app/dist/
+
+# Local API credentials, never committed
+/mangadex/
+secret.txt

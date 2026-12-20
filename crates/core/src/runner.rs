@@ -31,7 +31,10 @@ use crate::{
 };
 
 /// Raise when a stage's code changes enough that old results should be redone.
-const VERSIONS: [u32; 5] = [1, 1, 1, 1, 1];
+/// Raised when a stage's code changes what it produces, so old results go stale.
+/// Typeset 2: line breaks follow the guide in docs/LETTERING.md, sizes follow
+/// the original lettering.
+const VERSIONS: [u32; 5] = [1, 1, 1, 1, 2];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -193,7 +196,8 @@ impl Engine {
                     book.glossary.iter().filter(|t| regions.iter().any(|r| r.source_text.contains(&t.source))).collect();
                 let t = &p.translate;
                 json!([
-                    r, used, book.characters, book.prompts, p.style.honorifics, p.style.sfx == SfxPolicy::Leave,
+                    r, used, book.characters, book.prompts.fingerprint(translation::prompt_style(p, &self.store)),
+                    p.style.honorifics, p.style.sfx == SfxPolicy::Leave,
                     p.source_lang, p.target_lang, t.backend, t.model, t.base_url, t.prompt_style, t.temperature,
                     t.include_page_image, t.context_pages, t.pages_per_request
                 ])
@@ -211,7 +215,8 @@ impl Engine {
             Stage::Typeset => {
                 let r: Vec<_> = regions
                     .iter()
-                    .map(|r| json!([r.bbox, r.bubble, r.kind, r.skip, r.target_text, r.source_text.is_empty(), r.style]))
+                    // The original text's length sets how loud a line is lettered.
+                    .map(|r| json!([r.bbox, r.bubble, r.kind, r.skip, r.target_text, r.source_text, r.style]))
                     .collect();
                 json!([made_by(Stage::Inpaint)?, r, p.typeset, p.style.sfx, p.target_lang])
             }
@@ -224,7 +229,7 @@ impl Engine {
         Ok(Extra {
             glossary: project.glossary()?,
             characters: serde_json::to_value(characters)?,
-            prompts: Prompts::load(Some(&self.home.join("prompts"))).fingerprint(),
+            prompts: Prompts::load(Some(&self.home.join("prompts"))),
         })
     }
 
@@ -650,7 +655,7 @@ impl Engine {
 struct Extra {
     glossary: Vec<Term>,
     characters: serde_json::Value,
-    prompts: String,
+    prompts: Prompts,
 }
 
 #[cfg(test)]

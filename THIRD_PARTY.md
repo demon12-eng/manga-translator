@@ -10,6 +10,7 @@
 | Noto Sans JP | SIL OFL 1.1 | `assets/fonts/OFL-NotoSansJP.txt` |
 | ONNX Runtime (with DirectML on Windows) | MIT | Fetched at build time by the `ort` crate, checked against a hash pinned in that crate |
 | UnRAR (through the `unrar` crate) | UnRAR licence, below | Used only to read CBR files |
+| Hyphenation patterns (through the `hypher` crate) | LPPL, MPL, MIT or BSD-3, per language | English, French, German, Italian, Polish, Portuguese, Russian and Spanish are built in. The crate's README states it ships only permissively licensed patterns; each pattern file's licence is in the [hypher repository](https://github.com/typst/hypher/tree/main/patterns), not in the published crate |
 | Rust crates | Mostly MIT or Apache-2.0 | See `Cargo.lock`; run `cargo license` for a full list |
 
 ### UnRAR licence, paragraph 2

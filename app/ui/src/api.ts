@@ -83,7 +83,16 @@ export interface Profile {
     context_tokens: number;
   };
   inpaint: { model: string; device: string; mask_dilate_px: number };
-  typeset: { font: string; bold: boolean; uppercase: boolean; min_size_pt: number; max_size_pt: number };
+  typeset: {
+    font: string;
+    /** Lines the original letters larger; "" = the dialogue font. */
+    shout_font: string;
+    sfx_font: string;
+    bold: boolean;
+    uppercase: boolean;
+    min_size_pt: number;
+    max_size_pt: number;
+  };
   import: { denoise: boolean; descreen: boolean; upscale_below_px: number; slice_long_strips: string };
   style: { honorifics: "keep" | "adapt"; sfx: "leave" | "annotate" | "replace" };
 }

@@ -186,13 +186,24 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
       <h3 className="span" style={{ marginTop: 8 }}>
         Lettering
       </h3>
-      <span className="muted">Font</span>
-      <select value={p.typeset.font} onChange={(e) => set("typeset", { font: e.target.value })}>
-        {!fonts.includes(p.typeset.font) && <option>{p.typeset.font}</option>}
-        {fonts.map((f) => (
-          <option key={f}>{f}</option>
-        ))}
-      </select>
+      <span className="muted">Dialogue font</span>
+      <FontSelect fonts={fonts} value={p.typeset.font} onChange={(font) => set("typeset", { font })} />
+      <span className="muted" title="Used where the original letters a line larger than the rest of the page">
+        Shout font
+      </span>
+      <FontSelect
+        fonts={fonts}
+        value={p.typeset.shout_font}
+        same="Same as dialogue"
+        onChange={(shout_font) => set("typeset", { shout_font })}
+      />
+      <span className="muted">Sound-effect font</span>
+      <FontSelect
+        fonts={fonts}
+        value={p.typeset.sfx_font}
+        same="Same as dialogue"
+        onChange={(sfx_font) => set("typeset", { sfx_font })}
+      />
       <span className="muted">Style</span>
       <div className="row">
         <label className="check">
@@ -295,5 +306,19 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
         ))}
       </select>
     </div>
+  );
+}
+
+/** A font list; `same` offers an empty value meaning the dialogue font. */
+function FontSelect(props: { fonts: string[]; value: string; same?: string; onChange: (v: string) => void }) {
+  const { fonts, value, same, onChange } = props;
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      {same !== undefined && <option value="">{same}</option>}
+      {value !== "" && !fonts.includes(value) && <option>{value}</option>}
+      {fonts.map((f) => (
+        <option key={f}>{f}</option>
+      ))}
+    </select>
   );
 }

@@ -22,6 +22,7 @@ fast_image_resize = { version = "6", features = ["image"] }
 flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
+hypher = { version = "=0.1.8", default-features = false, features = ["alloc", "english", "french", "german", "italian", "polish", "portuguese", "russian", "spanish"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "rayon"] }
 indicatif = "0.18"
 keyring = "4"

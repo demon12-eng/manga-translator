@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### 2026-12-20: lettering rules
+
+- Line breaks prefer the ends of sentences and clauses and avoid ending a line
+  on an article, preposition or "I".
+- Long words may be split at a syllable (TeX patterns, via `hypher`) when that
+  avoids a stranded word or very small text; names and contractions never are.
+- Shouts lettered large in the original get the new shout font and a larger
+  size; small asides stay small. Sizes are measured from the text mask.
+- New profile settings `shout_font` and `sfx_font`, also in the desktop app.
+- A tilde never starts a line; ♥ ☆ ♪ and other symbols the font lacks come from
+  the bundled Japanese font.
+- The translation prompt covers sentences split across bubbles, punctuation,
+  puns, katakana and loanwords.
+- Typeset results from earlier versions are marked out of date.
+
 ### 2026-12-20: desktop app
 
 - Tauri 2 app with a home screen, page editor, glossary and character panel,

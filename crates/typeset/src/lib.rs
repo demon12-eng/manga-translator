@@ -7,7 +7,7 @@
 mod area;
 mod text;
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 pub use area::Area;
 use cosmic_text::{
@@ -17,7 +17,7 @@ use cosmic_text::{
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 pub use text::normalize;
-use text::{tokens, Piece, Token};
+use text::{break_cost, tokens, Piece, Token};
 use tiny_skia::{FillRule, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 /// Widths are measured once at this size and scaled.
@@ -93,6 +93,8 @@ impl Layout {
 pub struct Typesetter {
     fonts: FontSystem,
     swash: SwashCache,
+    /// Whether a family has a glyph for a character.
+    glyphs: HashMap<(String, char), bool>,
 }
 
 impl Typesetter {
@@ -107,7 +109,11 @@ impl Typesetter {
             db.load_fonts_dir(d);
         }
         db.load_system_fonts();
-        Self { fonts: FontSystem::new_with_locale_and_db("en-US".into(), db), swash: SwashCache::new() }
+        Self {
+            fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
+            swash: SwashCache::new(),
+            glyphs: HashMap::new(),
+        }
     }
 
     /// Family names the user can choose from.
@@ -146,26 +152,47 @@ impl Typesetter {
         b.set_wrap(Wrap::None);
         b.set_size(None, None);
         let base = Attrs::new().family(Family::Name(&family));
-        let spans: Vec<(&str, Attrs)> = pieces
-            .iter()
-            .map(|p| {
+        // Characters the font lacks (Japanese, hearts, stars, notes) come from
+        // the bundled Japanese font, so they match from page to page.
+        let mut runs: Vec<(&Piece, &str, bool)> = Vec::new();
+        for p in pieces {
+            let mut start = 0;
+            let mut other = None;
+            for (i, c) in p.text.char_indices() {
+                let missing = !c.is_whitespace() && !self.covers(&family, c);
+                match other {
+                    Some(o) if o != missing && !c.is_whitespace() => {
+                        runs.push((p, &p.text[start..i], o));
+                        start = i;
+                        other = Some(missing);
+                    }
+                    None if !c.is_whitespace() => other = Some(missing),
+                    _ => {}
+                }
+            }
+            if start < p.text.len() {
+                runs.push((p, &p.text[start..], other.unwrap_or(false)));
+            }
+        }
+        let spans: Vec<(&str, Attrs)> = runs
+            .into_iter()
+            .map(|(p, run, other)| {
                 // With an already bold style, stress is shown by slanting.
                 let italic = style.italic != (p.strong && style.bold);
-                let cjk = p.text.chars().any(text::is_cjk);
+                let cjk = run.chars().any(text::is_cjk);
                 let mut a = base.clone();
-                let other = cjk && !self.covers(&family, &p.text);
                 if other {
                     a = a.family(Family::Name(CJK_FALLBACK));
                 }
                 let bold = (style.bold || p.strong) && (has_bold || other);
                 a = a.weight(if bold { Weight::BOLD } else { Weight::NORMAL });
-                a = a.style(if italic && has_italic && !cjk { Slant::Italic } else { Slant::Normal });
+                a = a.style(if italic && has_italic && !cjk && !other { Slant::Italic } else { Slant::Normal });
                 if style.vertical {
                     let mut f = FontFeatures::new();
                     f.enable(FeatureTag::new(b"vert"));
                     a = a.font_features(f);
                 }
-                (p.text.as_str(), a)
+                (run, a)
             })
             .collect();
         b.set_rich_text(spans, &base, Shaping::Advanced, None);
@@ -173,16 +200,22 @@ impl Typesetter {
         b
     }
 
-    fn covers(&self, family: &str, s: &str) -> bool {
+    fn covers(&mut self, family: &str, c: char) -> bool {
+        if let Some(&v) = self.glyphs.get(&(family.to_string(), c)) {
+            return v;
+        }
         let db = self.fonts.db();
-        let Some(face) = db.faces().find(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(family))) else {
-            return false;
-        };
-        db.with_face_data(face.id, |data, i| {
-            swash::FontRef::from_index(data, i as usize)
-                .is_some_and(|f| s.chars().all(|c| f.charmap().map(c) != 0))
-        })
-        .unwrap_or(false)
+        let has = db
+            .faces()
+            .find(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(family)))
+            .and_then(|face| {
+                db.with_face_data(face.id, |data, i| {
+                    swash::FontRef::from_index(data, i as usize).is_some_and(|f| f.charmap().map(c) != 0)
+                })
+            })
+            .unwrap_or(false);
+        self.glyphs.insert((family.to_string(), c), has);
+        has
     }
 
     fn width(&mut self, pieces: &[Piece], style: &Style) -> f32 {
@@ -200,15 +233,28 @@ impl Typesetter {
             return self.vertical(&toks, style, area, min, max);
         }
         let widths: Vec<f32> = toks.iter().map(|t| self.width(&t.pieces, style)).collect();
-        let space = {
-            let p = |s: &str| [Piece { text: s.into(), strong: false }];
-            self.width(&p("n n"), style) - self.width(&p("nn"), style)
+        let p = |s: &str| [Piece { text: s.into(), strong: false }];
+        let space = self.width(&p("n n"), style) - self.width(&p("nn"), style);
+        let hyphen = self.width(&p("-"), style);
+        let brk: Vec<f32> = toks.iter().map(|t| break_cost(t, lang)).collect();
+        let m = Measured { toks: &toks, widths: &widths, space, hyphen, brk: &brk, lh: style.line_height };
+        let fit = |r: Rules| m.largest(area, min, max, r);
+        let (neat, loose, tidy) = (fit(Rules::Neat), fit(Rules::Loose), fit(Rules::Tidy));
+        // Avoid ugly breaks unless that costs a good deal of size; a hyphen
+        // is better than a short word stranded on its own line.
+        let whole = match (neat, loose) {
+            (Some(n), Some(l)) if n.0 >= l.0 * 0.8 => Some(n),
+            (_, Some(l)) => match tidy {
+                Some(t) if t.0 >= l.0 * 0.95 => Some(t),
+                _ => Some(l),
+            },
+            (n, None) => n,
         };
-        let m = Measured { toks: &toks, widths: &widths, space, lh: style.line_height };
-        // Avoid ugly breaks unless that costs a good deal of size.
-        let best = match (m.largest(area, min, max, true), m.largest(area, min, max, false)) {
-            (Some(neat), Some(any)) if neat.0 >= any.0 * 0.8 => Some(neat),
-            (_, any) => any,
+        // Otherwise split a word only when whole words would leave the text small.
+        let best = match (whole, fit(Rules::Split)) {
+            (Some(w), Some(s)) if w.0 < min * 1.4 && s.0 >= w.0 * 1.15 => Some(s),
+            (None, s) => s,
+            (w, _) => w,
         };
         let fits = best.is_some();
         let (size, ends) = best.unwrap_or_else(|| (min, m.overflow(area, min)));
@@ -241,6 +287,11 @@ impl Typesetter {
                         }
                         None => pieces.push(p.clone()),
                     }
+                }
+            }
+            if m.hyphenated(end) {
+                if let Some(l) = pieces.last_mut() {
+                    l.text.push('-');
                 }
             }
             x0 = x0.min(x);
@@ -373,21 +424,43 @@ const BUNDLED: &[&[u8]] = &[
     include_bytes!("../../../assets/fonts/NotoSansJP.ttf"),
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rules {
+    /// No ugly breaks.
+    Neat,
+    /// Short words may stand alone and hyphenated names may break.
+    Loose,
+    /// No ugly breaks, but words may break at a syllable.
+    Tidy,
+    /// Anything goes.
+    Split,
+}
+
 struct Measured<'a> {
     toks: &'a [Token],
     /// Widths at size 1.
     widths: &'a [f32],
     space: f32,
+    hyphen: f32,
+    /// Cost of ending a line after each token.
+    brk: &'a [f32],
     lh: f32,
 }
 
 impl Measured<'_> {
+    /// Whether a line ending before token `b` splits a word.
+    fn hyphenated(&self, b: usize) -> bool {
+        b > 0 && b < self.toks.len() && self.toks[b - 1].hyph
+    }
+
     fn run(&self, a: usize, b: usize) -> f32 {
-        (a..b).map(|i| self.widths[i] + if i > a && self.toks[i].space { self.space } else { 0.0 }).sum()
+        let w: f32 =
+            (a..b).map(|i| self.widths[i] + if i > a && self.toks[i].space { self.space } else { 0.0 }).sum();
+        w + if self.hyphenated(b) { self.hyphen } else { 0.0 }
     }
 
     /// The largest size that fits, with its line ends.
-    fn largest(&self, area: &Area, min: f32, max: f32, neat: bool) -> Option<(f32, Vec<usize>)> {
+    fn largest(&self, area: &Area, min: f32, max: f32, neat: Rules) -> Option<(f32, Vec<usize>)> {
         let mut best = (min, self.breaks(area, min, neat)?);
         if let Some(b) = self.breaks(area, max, neat) {
             return Some((max, b));
@@ -416,7 +489,7 @@ impl Measured<'_> {
     }
 
     /// Line ends for the most even set of lines at `size`, or `None`.
-    fn breaks(&self, area: &Area, size: f32, neat: bool) -> Option<Vec<usize>> {
+    fn breaks(&self, area: &Area, size: f32, neat: Rules) -> Option<Vec<usize>> {
         let lh = size * self.lh;
         let most = ((area.height() / lh) as usize).min(self.toks.len());
         let mut best: Option<(f32, Vec<usize>)> = None;
@@ -437,7 +510,7 @@ impl Measured<'_> {
 
     /// Splits the tokens into exactly `room.len()` lines, each within its
     /// room, minimising the squared empty share of each line.
-    fn even(&self, room: &[f32], neat: bool) -> Option<(f32, Vec<usize>)> {
+    fn even(&self, room: &[f32], rules: Rules) -> Option<(f32, Vec<usize>)> {
         let n = self.toks.len();
         let mut cost = vec![f32::INFINITY; n + 1];
         cost[0] = 0.0;
@@ -451,12 +524,20 @@ impl Measured<'_> {
                 for b in a + 1..=n {
                     let w = self.run(a, b);
                     if w > r {
+                        // A hyphen can make a line too wide where the whole word was not.
+                        if self.hyphenated(b) {
+                            continue;
+                        }
                         break;
                     }
-                    if (b < n && self.toks[b].glued) || (neat && self.ugly(a, b)) {
+                    if (b < n && self.toks[b].glued)
+                        || (matches!(rules, Rules::Neat | Rules::Tidy) && self.ugly(a, b))
+                        || (matches!(rules, Rules::Neat | Rules::Loose) && self.hyphenated(b))
+                    {
                         continue;
                     }
-                    let c = cost[a] + ((r - w) / r).powi(2);
+                    let lining = if b < n { self.brk[b - 1] } else { 0.0 };
+                    let c = cost[a] + ((r - w) / r).powi(2) + lining;
                     if c < next[b] {
                         next[b] = c;
                         from[l][b] = a;
@@ -562,6 +643,54 @@ mod tests {
         assert!(l.line_texts().contains(&"TANAKA-SAN!".to_string()), "{:?}", l.line_texts());
         let l = t.layout("I was so close...", "en", &Style::default(), &area, 10.0, 46.0);
         assert!(l.line_texts()[0].len() > 1, "{:?}", l.line_texts());
+    }
+
+    #[test]
+    fn narrow_bubbles_split_long_words_wide_ones_do_not() {
+        let mut t = ts();
+        let text = "The lab is dedicated to improving longevity.";
+        let narrow = t.layout(text, "en", &Style::default(), &Area::ellipse([0.0, 0.0, 50.0, 420.0]), 8.0, 40.0);
+        let lines = narrow.line_texts();
+        assert!(narrow.fits && lines.iter().any(|l| l.ends_with('-')), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.starts_with(['.', '-'])), "{lines:?}");
+        let joined: String = lines.iter().map(|l| l.trim_end_matches('-')).collect::<Vec<_>>().join(" ");
+        assert_eq!(joined.replace(' ', ""), text.to_uppercase().replace(' ', ""));
+        let wide = t.layout(text, "en", &Style::default(), &Area::ellipse([0.0, 0.0, 420.0, 300.0]), 8.0, 40.0);
+        assert!(wide.line_texts().iter().all(|l| !l.ends_with('-')), "{:?}", wide.line_texts());
+    }
+
+    #[test]
+    fn lines_break_where_a_reader_pauses() {
+        let mut t = ts();
+        let area = Area::ellipse([0.0, 0.0, 330.0, 330.0]);
+        let l = t.layout("I bet she doesn't even know that I exist at all.", "en", &Style::default(), &area, 8.0, 40.0);
+        let weak = ["I", "THE", "TO", "A", "MY", "AND"];
+        for line in &l.line_texts()[..l.line_texts().len() - 1] {
+            assert!(!weak.contains(&line.rsplit(' ').next().unwrap()), "{:?}", l.line_texts());
+        }
+        let l = t.layout(
+            "So really, between you, your mother, your brother, and all your kids, I've just about had enough.",
+            "en",
+            &Style::default(),
+            &Area::ellipse([0.0, 0.0, 300.0, 420.0]),
+            8.0,
+            40.0,
+        );
+        let lines = l.line_texts();
+        let commas = lines.iter().filter(|s| s.ends_with(',')).count();
+        assert!(commas * 2 >= lines.len() - 1, "{lines:?}");
+    }
+
+    #[test]
+    fn symbols_come_from_a_font_that_has_them() {
+        let mut t = ts();
+        for c in ['♥', '♡', '☆', '★', '♪'] {
+            assert!(t.covers(CJK_FALLBACK, c), "{c}");
+        }
+        let mut p = RgbImage::from_pixel(300, 200, image::Rgb([255; 3]));
+        let l = t.layout("Sorry to make you wait ♪", "en", &Style::default(), &Area::rect([20.0, 20.0, 260.0, 160.0]), 10.0, 40.0);
+        assert!(l.line_texts().last().unwrap().ends_with("WAIT♪") || l.line_texts().last().unwrap().ends_with('♪'));
+        t.draw(&mut p, &l);
     }
 
     #[test]

@@ -28,6 +28,8 @@ mask_dilate_px = 4
 
 [typeset]
 font = "Comic Neue"
+shout_font = "Bangers"         # lines the original letters larger; "" = same as font
+sfx_font = "Bangers"
 min_size_pt = 8
 max_size_pt = 28
 

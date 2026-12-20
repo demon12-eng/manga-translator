@@ -53,9 +53,13 @@ What each hash covers:
 | --- | --- |
 | Detect | page image, detect settings, reading order |
 | OCR | regions (id, box, whether in a bubble), model |
-| Translate | regions' source text, kind and skip; glossary terms that occur on the page; characters; prompts; languages; style rules; backend and model settings |
+| Translate | regions' source text, kind and skip; glossary terms that occur on the page; characters; the prompt templates the model's prompt style uses; languages; style rules; backend and model settings |
 | Inpaint | page image, boxes of erased regions, the mask, model, dilation |
-| Typeset | inpaint result, regions' boxes, text and style, typeset settings, SFX policy, target language |
+| Typeset | inpaint result, regions' boxes, source and translated text and style, typeset settings, SFX policy, target language |
+
+Every hash also covers the stage's code version (`VERSIONS` in
+`crates/core/src/runner.rs`), raised when a stage's output changes for the same
+inputs.
 
 ## Stages
 
@@ -76,10 +80,13 @@ What each hash covers:
   around the region.
 - **Typeset**: the bubble interior is found by flood fill on the clean page,
   with an ellipse as fallback, and shared between regions in the same bubble.
-  The largest size whose most even line breaks fit is chosen by binary search;
-  breaks after a hyphen or a stranded short word are avoided unless that costs
-  more than a fifth of the size. Text that still does not fit is set at the
-  minimum size and flagged.
+  The largest size whose best line breaks fit is chosen by binary search. Line
+  breaks are scored for evenness and for where a reader pauses; stranded short
+  words and syllable splits are used only under the conditions in
+  [LETTERING.md](LETTERING.md). The original lettering size, measured from the
+  text mask, marks shouts (larger, shout font) and asides (smaller). Ordinary
+  dialogue on a page shares one size. Text that still does not fit is set at
+  the minimum size and flagged.
 
 ## Desktop app
 

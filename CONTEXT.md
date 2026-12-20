@@ -9,7 +9,7 @@ this file with every push.
 | --- | --- |
 | Core pipeline (`crates/core`) | Done: project database with migrations and undo, import, all five stages, runner with invalidation, export. |
 | Backends (`crates/backends`) | Done: ONNX Runtime (DirectML, CUDA, CoreML, CPU), llama-server lifecycle, OpenAI-compatible, Anthropic and Gemini clients, NetGate, keychain. |
-| Typesetting (`crates/typeset`) | Done: bubble-shaped layout, balanced breaks, kinsoku, vertical CJK, outlines, crossbar-I rule. |
+| Typesetting (`crates/typeset`) | Done: bubble-shaped layout, breaks where a reader pauses, syllable hyphenation as a last resort, kinsoku, vertical CJK, outlines, crossbar-I rule, shout and aside sizes taken from the original lettering. Rules and their sources: [docs/LETTERING.md](docs/LETTERING.md). |
 | Models and registry (`crates/models`) | Done: pinned registry, downloader, hash and structure checks. |
 | CLI (`mtl`) | Done. |
 | Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. No installer yet. |
@@ -20,7 +20,7 @@ this file with every push.
 Windows 11, Ryzen 9 5950X, 64 GB, Radeon RX 6900 XT (DirectML for ONNX, Vulkan
 for llama.cpp).
 
-- `cargo test --workspace`: 59 tests pass.
+- `cargo test --workspace`: 65 tests pass.
 - Two test pages (Pepper&Carrot by David Revoy, CC BY 4.0, relettered in
   Japanese, plus a synthetic black-and-white page) translated end to end:
   - "Local, 8 GB GPU" (PLaMo 8B): 45 s for both pages including model loading.
@@ -36,6 +36,10 @@ for llama.cpp).
   deleting boxes, a glossary term marking only the page that uses it, export to
   CBZ, and every settings tab. The picture protocol refuses `..`, other folders
   and other file types.
+- Lettering changes (docs/LETTERING.md), checked on the two test pages (no
+  change where none was due) and on a third synthetic page with a shout lettered
+  twice the usual size and a small aside: the shout came out large in the shout
+  font, the aside stayed small, and lines broke at commas and phrase ends.
 - Not tried in the app: the native file dialogs and drag and drop (they cannot
   be driven remotely; the commands behind them were called directly), model
   download from the Models tab, saving an API key.
@@ -56,7 +60,14 @@ for llama.cpp).
   (their download page says Apache-2.0); the app downloads them on request and
   never bundles them. AVIF uses `rav1d` + `avif-parse` instead of an AGPL decoder.
 - **Typeset font.** Komika is not redistributable, so Comic Neue (OFL) is the
-  default. Bangers is used for replaced sound effects.
+  default. Bangers is the default for shouts and replaced sound effects. The
+  lettering guide in docs/LETTERING.md warns against Comic Sans-like fonts;
+  users who own a lettering font can add it to `~/.manga-translator/fonts`.
+- **Stage versions.** `VERSIONS` in `core/src/runner.rs` is part of every
+  stage's input hash. Raise a stage's number when its code changes what it
+  produces (typeset is at 2), so saved results go stale.
+- **Prompt fingerprint.** Only the templates a prompt style uses are hashed, so
+  editing the JSON prompt does not mark PLaMo translations stale.
 - **Sound effects.** *Replace* is automatic, not manual as the design planned.
   *Annotate* puts a small note next to the effect, inside its panel.
 - **Profile storage.** A project keeps a full copy of its profile in its

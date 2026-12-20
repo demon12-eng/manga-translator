@@ -98,9 +98,14 @@ impl Prompts {
         }
     }
 
-    /// Changes when any translation template changes, so edits mark translations stale.
-    pub fn fingerprint(&self) -> String {
-        format!("{}\0{}\0{}", self.system, self.user, self.hy_mt2)
+    /// Changes when a template this prompt style uses changes, so an edit
+    /// marks only the translations it affects as stale. PLaMo uses none.
+    pub fn fingerprint(&self, style: PromptStyle) -> String {
+        match style {
+            PromptStyle::Json => format!("{}\0{}", self.system, self.user),
+            PromptStyle::HyMt2 => self.hy_mt2.clone(),
+            PromptStyle::Plamo => String::new(),
+        }
     }
 }
 

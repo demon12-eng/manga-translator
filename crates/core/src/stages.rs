@@ -207,6 +207,105 @@ struct Job {
     max: f32,
     /// Sized together with the page's other dialogue.
     dialogue: bool,
+    /// How much larger or smaller the original letters this line than the
+    /// page's usual dialogue; 1 for most lines.
+    scale: f32,
+}
+
+/// A line lettered this much larger than the page's usual dialogue is a shout.
+const LOUD: f32 = 1.35;
+/// And this much smaller, an aside or a whisper.
+const QUIET: f32 = 0.75;
+
+/// The box around a region's ink in the text mask, x, y, width, height.
+/// Detected boxes carry some margin, which would hide how small small
+/// lettering is. Without a mask, the region's own box.
+fn ink_box(mask: Option<&GrayImage>, b: &[i32; 4]) -> [i32; 4] {
+    let Some(m) = mask else { return *b };
+    let clamp = |v: i32, hi: u32| (v.max(0) as u32).min(hi);
+    let (x0, y0) = (clamp(b[0], m.width()), clamp(b[1], m.height()));
+    let (x1, y1) = (clamp(b[0] + b[2], m.width()), clamp(b[1] + b[3], m.height()));
+    let mut e = [u32::MAX, u32::MAX, 0, 0];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if m.get_pixel(x, y)[0] > 127 {
+                e = [e[0].min(x), e[1].min(y), e[2].max(x + 1), e[3].max(y + 1)];
+            }
+        }
+    }
+    if e[2] <= e[0] {
+        return *b;
+    }
+    [e[0] as i32, e[1] as i32, (e[2] - e[0]) as i32, (e[3] - e[1]) as i32]
+}
+
+/// The size of the original lettering: the largest square cell at which the
+/// text's characters fill its box, in columns or in rows. A run of ! and ?
+/// shares one cell, as Japanese lettering sets them.
+pub fn letter_size(text: &str, b: [i32; 4]) -> Option<f32> {
+    let mut n = 0usize;
+    let mut last = ' ';
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        let mark = |c: char| "!?！？".contains(c);
+        if !(mark(c) && mark(last)) {
+            n += 1;
+        }
+        last = c;
+    }
+    let (w, h) = (b[2] as f32, b[3] as f32);
+    let (long, short) = (w.max(h), w.min(h));
+    let fits = |s: f32| {
+        let per = (long / s).floor();
+        per >= 1.0 && (n as f32 / per).ceil() * s <= short + 0.5
+    };
+    if n < 2 || !fits(1.0) {
+        return None;
+    }
+    let (mut lo, mut hi) = (1.0f32, short);
+    while hi - lo > 0.5 {
+        let mid = (lo + hi) / 2.0;
+        if fits(mid) {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    Some(lo)
+}
+
+/// For each region, how its original lettering compares with the page's
+/// usual dialogue: above 1 for a shout, below 1 for an aside.
+fn loudness(regions: &[Region], mask: Option<&GrayImage>) -> Vec<f32> {
+    let sizes: Vec<Option<f32>> =
+        regions.iter().map(|r| letter_size(&r.source_text, ink_box(mask, &r.bbox))).collect();
+    let mut usual: Vec<f32> = regions
+        .iter()
+        .zip(&sizes)
+        .filter(|(r, _)| r.kind == RegionKind::BubbleText && r.source_text.chars().count() >= 4)
+        .filter_map(|(_, s)| *s)
+        .collect();
+    if usual.len() < 2 {
+        return vec![1.0; regions.len()];
+    }
+    usual.sort_by(f32::total_cmp);
+    let usual = usual[usual.len() / 2];
+    regions
+        .iter()
+        .zip(sizes)
+        .map(|(r, s)| match s {
+            Some(s) if r.kind != RegionKind::Sfx => {
+                let k = s / usual;
+                if k >= LOUD {
+                    k.min(2.0)
+                } else if k <= QUIET {
+                    k.max(0.7)
+                } else {
+                    1.0
+                }
+            }
+            _ => 1.0,
+        })
+        .collect()
 }
 
 pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Typesetter) -> Result<Vec<Region>> {
@@ -221,6 +320,9 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
 
     let rtl = profile.reading_order == ReadingOrder::RightToLeft;
     let panels = order::panels(&source, rtl);
+    // Letterers follow the original: a shout drawn large stays large.
+    let mask = image::open(project.file("masks", page)).ok().map(|m| m.into_luma8());
+    let loud = loudness(&regions, mask.as_ref());
     let mut jobs = Vec::new();
     for i in 0..regions.len() {
         let r = &regions[i];
@@ -244,8 +346,14 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
             _ => bubble_area(&img, &regions, i, 1.0).unwrap_or_else(|| widened(&regions, i, &panels, w, h)),
         };
         let loose = if sfx { None } else { bubble_area(&img, &regions, i, 0.35) };
+        let scale = if r.style.size_pt.is_some() { 1.0 } else { loud[i] };
+        let font = match () {
+            _ if sfx && !note && !set.sfx_font.is_empty() => &set.sfx_font,
+            _ if scale > 1.0 && !set.shout_font.is_empty() => &set.shout_font,
+            _ => &set.font,
+        };
         let mut style = Style {
-            font: r.style.font.clone().unwrap_or_else(|| if sfx && !note { "Bangers".into() } else { set.font.clone() }),
+            font: r.style.font.clone().unwrap_or_else(|| font.clone()),
             bold: r.style.bold.unwrap_or(set.bold),
             italic: r.style.italic.unwrap_or(false),
             uppercase: set.uppercase,
@@ -271,12 +379,14 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
             max = min * 1.4;
         } else if sfx {
             max *= 2.0;
+        } else {
+            max *= scale.max(1.0);
         }
         if let Some(s) = r.style.size_pt {
             (min, max) = (s * per_pt, s * per_pt);
         }
         let dialogue = !sfx && r.style.size_pt.is_none();
-        jobs.push(Job { index: i, style, area, loose, min, max, dialogue });
+        jobs.push(Job { index: i, style, area, loose, min, max, dialogue, scale });
     }
 
     let lang = profile.target_lang.as_str();
@@ -296,13 +406,14 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
     let mut sizes: Vec<f32> = jobs
         .iter()
         .zip(&laid)
-        .filter(|(j, l)| j.dialogue && l.fits && regions[j.index].target_text.chars().count() >= 12)
+        .filter(|(j, l)| j.dialogue && j.scale == 1.0 && l.fits && regions[j.index].target_text.chars().count() >= 12)
         .map(|(_, l)| l.size)
         .collect();
     if !sizes.is_empty() {
         sizes.sort_by(f32::total_cmp);
         let cap = sizes[sizes.len() / 2] * 1.2;
         for (j, l) in jobs.iter().zip(&mut laid) {
+            let cap = cap * j.scale;
             if j.dialogue && l.size > cap {
                 *l = ts.layout(&regions[j.index].target_text, lang, &j.style, &j.area, j.min, cap.max(j.min));
             }
@@ -456,6 +567,34 @@ fn beside(regions: &[Region], i: usize, size: f32, w: u32, h: u32) -> Area {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shouts_and_asides_are_told_by_the_size_of_the_original() {
+        let line = |text: &str, b: [i32; 4]| Region { source_text: text.into(), ..Region::new(RegionKind::BubbleText, b) };
+        // 30 px letters: two columns, the second short.
+        let normal = line("今日はいい天気ですね", [0, 0, 62, 180]);
+        let size = letter_size(&normal.source_text, normal.bbox).unwrap();
+        assert!((size - 30.0).abs() < 2.5, "{size}");
+        let regions = vec![
+            normal,
+            line("そうだね、散歩しよう", [100, 0, 62, 180]),
+            line("待てよ！！", [200, 0, 48, 190]),
+            line("ちょっと静かに", [300, 0, 20, 140]),
+        ];
+        let k = loudness(&regions, None);
+        // A mask shows the ink is smaller than the box around it.
+        let mut mask = GrayImage::new(400, 200);
+        for (x, y, p) in mask.enumerate_pixels_mut() {
+            let ink = (x < 300 && y < 180 && x % 100 < 62) || (x >= 300 && x < 310 && y < 70);
+            *p = Luma([if ink { 255 } else { 0 }]);
+        }
+        let quiet = [vec![line("ちょっと静かに", [300, 0, 40, 140])], regions[..3].to_vec()].concat();
+        let q = loudness(&quiet, Some(&mask));
+        assert!(q[0] < 1.0, "{q:?}");
+        assert_eq!(&k[..2], &[1.0, 1.0]);
+        assert!(k[2] >= LOUD, "{k:?}");
+        assert!(k[3] < 1.0, "{k:?}");
+    }
 
     #[test]
     fn sounds_are_told_from_speech() {

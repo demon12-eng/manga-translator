@@ -15,6 +15,8 @@ pub struct Token {
     pub space: bool,
     /// Must not start a line.
     pub glued: bool,
+    /// Part of a word split at a syllable: a line that ends here gets a hyphen.
+    pub hyph: bool,
 }
 
 pub fn is_cjk(c: char) -> bool {
@@ -22,7 +24,7 @@ pub fn is_cjk(c: char) -> bool {
 }
 
 pub fn no_line_start(c: char) -> bool {
-    "、。，．,.!?！？)）]］}」』】〉》〕…‥ー～・:;：；ぁぃぅぇぉっゃゅょァィゥェォッャュョ々".contains(c)
+    "、。，．,.!?！？)）]］}」』】〉》〕…‥ー～〜~・:;：；ぁぃぅぇぉっゃゅょァィゥェォッャュョ々".contains(c)
 }
 
 fn no_line_end(c: char) -> bool {
@@ -42,7 +44,7 @@ pub fn normalize(s: &str, lang: &str) -> String {
         while s.contains("---") {
             s = s.replace("---", "--");
         }
-        for m in ["!", "?", ",", "."] {
+        for m in ["!", "?", ",", ".", "~"] {
             s = s.replace(&format!(" {m}"), m);
         }
     }
@@ -51,7 +53,6 @@ pub fn normalize(s: &str, lang: &str) -> String {
 
 pub fn tokens(text: &str, lang: &str, uppercase: bool) -> Vec<Token> {
     let s = normalize(text, lang);
-    let s = if uppercase { s.to_uppercase() } else { s };
     let mut out: Vec<Token> = Vec::new();
     let mut strong = false;
     let mut space = false;
@@ -76,7 +77,7 @@ pub fn tokens(text: &str, lang: &str, uppercase: bool) -> Vec<Token> {
         let new = (fresh || is_cjk(c) || is_cjk(last) || after_dash) && !open;
         if new || out.is_empty() {
             let glued = !space && no_line_start(c) && !out.is_empty();
-            out.push(Token { pieces: vec![], space: space && !out.is_empty(), glued });
+            out.push(Token { pieces: vec![], space: space && !out.is_empty(), glued, hyph: false });
         }
         let t = out.last_mut().unwrap();
         match t.pieces.last_mut() {
@@ -88,7 +89,100 @@ pub fn tokens(text: &str, lang: &str, uppercase: bool) -> Vec<Token> {
         space = false;
         last = c;
     }
+    // Before capitals, so names can still be told from other words.
+    let mut out = syllables(out, lang);
+    if uppercase {
+        for p in out.iter_mut().flat_map(|t| &mut t.pieces) {
+            p.text = p.text.to_uppercase();
+        }
+    }
     out
+}
+
+fn hyphenation(lang: &str) -> Option<hypher::Lang> {
+    use hypher::Lang::*;
+    Some(match lang.split('-').next()? {
+        "en" => English,
+        "es" => Spanish,
+        "fr" => French,
+        "de" => German,
+        "it" => Italian,
+        "pl" => Polish,
+        "pt" => Portuguese,
+        "ru" => Russian,
+        _ => return None,
+    })
+}
+
+/// Splits long words into syllables, so a narrow bubble can break one with a
+/// hyphen the way letterers do. Layout only uses these breaks when it has to.
+/// Names (capitalised mid-sentence), contractions and short words stay
+/// whole, and the first and last parts keep at least three letters.
+fn syllables(toks: Vec<Token>, lang: &str) -> Vec<Token> {
+    let Some(l) = hyphenation(lang) else { return toks };
+    let mut out = Vec::with_capacity(toks.len());
+    let mut opening = true;
+    for t in toks {
+        let starts = std::mem::replace(
+            &mut opening,
+            t.pieces.last().is_some_and(|p| p.text.ends_with(['.', '!', '?'])),
+        );
+        let [p] = t.pieces.as_slice() else {
+            out.push(t);
+            continue;
+        };
+        let letters = p.text.chars().take_while(|c| c.is_alphabetic()).count();
+        let cut = p.text.char_indices().nth(letters).map_or(p.text.len(), |(i, _)| i);
+        let (word, tail) = p.text.split_at(cut);
+        let mut caps = word.chars().filter(|c| c.is_uppercase());
+        let name = word.chars().next().is_some_and(char::is_uppercase) && (!starts || caps.nth(1).is_some());
+        // Capitals of a few letters (German sharp s) change the length.
+        let same = word.to_uppercase().chars().count() == letters;
+        if letters < 7 || name || !same || tail.chars().any(char::is_alphanumeric) {
+            out.push(t);
+            continue;
+        }
+        let parts: Vec<&str> = hypher::hyphenate_bounded(word, l, 3, 3).collect();
+        if parts.len() < 2 {
+            out.push(t);
+            continue;
+        }
+        let strong = p.strong;
+        for (k, part) in parts.iter().enumerate() {
+            let last = k + 1 == parts.len();
+            let text = if last { format!("{part}{tail}") } else { part.to_string() };
+            out.push(Token {
+                pieces: vec![Piece { text, strong }],
+                space: k == 0 && t.space,
+                glued: k == 0 && t.glued,
+                hyph: !last,
+            });
+        }
+    }
+    out
+}
+
+/// Extra cost for ending a line after this token: negative where a reader
+/// pauses anyway, positive where the sentence pulls on to the next line.
+pub fn break_cost(t: &Token, lang: &str) -> f32 {
+    if t.hyph {
+        return 0.25;
+    }
+    let s: String = t.pieces.iter().map(|p| p.text.as_str()).collect();
+    if s.ends_with("--") || [".", "!", "?", "~"].iter().any(|e| s.ends_with(e)) {
+        return -0.10;
+    }
+    if [",", ";", ":"].iter().any(|e| s.ends_with(e)) {
+        return -0.05;
+    }
+    const WEAK: &[&str] = &[
+        "a", "an", "the", "to", "of", "in", "on", "at", "by", "for", "with", "from", "into", "my", "your", "his",
+        "her", "its", "our", "their", "and", "or", "but", "i",
+    ];
+    if lang.split('-').next() == Some("en") && WEAK.contains(&s.to_lowercase().as_str()) {
+        return 0.06;
+    }
+    0.0
 }
 
 /// In comic lettering only the pronoun "I" has crossbars. Comic Neue's capital
@@ -130,6 +224,24 @@ mod tests {
     fn english_breaks_at_spaces_and_dashes() {
         assert_eq!(flat("Wait… you — what ?!", "en"), ["Wait...", "you--", "what?!"]);
         assert_eq!(flat("Tanaka-san", "en"), ["Tanaka-", "san"]);
+    }
+
+    #[test]
+    fn long_words_split_at_syllables_but_names_do_not() {
+        let t = tokens("Dedicated to Yamamoto, isn't it?", "en", true);
+        let f: Vec<(String, bool)> = t.iter().map(|t| (t.pieces[0].text.clone(), t.hyph)).collect();
+        let word: Vec<&str> = f.iter().take_while(|(_, h)| *h).map(|(s, _)| s.as_str()).collect();
+        assert!(word.len() >= 1 && word[0].len() >= 3, "{f:?}");
+        assert_eq!(format!("{}{}", word.concat(), f[word.len()].0), "DEDICATED");
+        assert!(f[word.len()].0.len() >= 3, "{f:?}");
+        assert!(f.iter().any(|(s, h)| s == "YAMAMOTO," && !h), "{f:?}");
+        assert!(f.iter().any(|(s, h)| s == "ISN'T" && !h), "{f:?}");
+        assert_eq!(flat("Dedicated", "ja"), ["Dedicated"]);
+    }
+
+    #[test]
+    fn a_tilde_stays_with_its_word() {
+        assert_eq!(flat("Then I guess we're okay ~", "en").last().unwrap(), "okay~");
     }
 
     #[test]
