@@ -51,26 +51,20 @@ Supporter Pack.
 
 ## Still to do (account owner)
 
-1. ~~Library logo position~~ (done).
-2. **Release date:** set the planned release date for both the app and the
-   pack. (The pack's price is set: US$2.99, exchange-rate conversion only, so
-   every currency is the plain equivalent of $2.99, with $2.99 in the regional
-   US-dollar groups. Registration with Preferred Networks is under way.)
-3. **Making it free:** Steam only makes an app free when the app is created
-   that way, or through a support request ("Switching a game from Paid to
-   Free" in the Free To Play docs). Ask Valve to switch app 4994900 to Free to
-   Play before release. Suggested message (Steamworks → Support → Help with
-   publishing):
+Done in Steamworks: logo position, store tags, Supporter Pack price (US$2.99,
+exchange-rate conversion only), app converted to **Free to Play** on its
+pricing page (no Valve ticket needed), a 30-second gameplay trailer, "no EULA",
+"no redistributables" (the Visual C++ runtime ships next to the exe), and the
+Steamworks settings published.
 
-   > Please switch my unreleased app 4994900 (Ori's Manga Translator) to Free
-   > to Play. It was created as a paid app by mistake, has never been released
-   > and has no purchasers. Its paid Supporter Pack DLC (5937110) should stay
-   > paid. Thank you.
-4. ~~Store tags~~ (done).
-5. **Publish Steamworks settings:** App Admin → Publish, so the new name,
-   install folder, launch option and depot settings take effect.
-6. **Upload the build** (below), set it live on the `default` branch, then
-   submit the store page and build for review.
+1. **Release date:** the app's date (1 Sep 2026) has passed and the Supporter
+   Pack has none. Set both, the pack on or after the app. The DLC only shows
+   on the app's store page once its own page has passed review, and its
+   checklist needs this date first.
+2. **Upload the build** (below), set it live on `default`, and run it through
+   Steam for 5 minutes (the last two build-checklist items).
+3. **Submit for review:** the app's store page (*Mark as ready for review*),
+   then the build, then the Supporter Pack's store page.
 
 ## Uploading a build
 
