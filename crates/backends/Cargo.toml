@@ -38,3 +38,4 @@ ort = { workspace = true, features = ["coreml"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util"] }
+tempfile.workspace = true

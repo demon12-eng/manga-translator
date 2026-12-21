@@ -1,6 +1,11 @@
 //! Starts, watches and stops the bundled `llama-server`.
 
-use std::{path::{Path, PathBuf}, process::Stdio, time::{Duration, Instant}};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
@@ -9,6 +14,60 @@ use url::Url;
 use crate::{netgate::NetGate, BackendError, Result};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Servers this process started, with their program, so [`stop_all`] can end
+/// them. Windows ends them by itself through a job object; Linux and macOS
+/// have nothing like it, and a normal app exit skips the destructors.
+static RUNNING: Mutex<Vec<(u32, PathBuf)>> = Mutex::new(Vec::new());
+
+/// Ends every server this process started. The app calls it when it exits.
+pub fn stop_all() {
+    for (pid, exe) in std::mem::take(&mut *RUNNING.lock().unwrap()) {
+        kill_if_running(pid, &exe);
+        let _ = std::fs::remove_file(pid_file(&exe, pid));
+    }
+}
+
+/// Each running server leaves `llama-server-<pid>.pid` beside its program,
+/// holding the process id of the app that started it.
+fn pid_file(exe: &Path, pid: u32) -> PathBuf {
+    exe.with_file_name(format!("llama-server-{pid}.pid"))
+}
+
+/// Ends servers left behind by an app that crashed: their owner is gone.
+/// A server is ended only if its process still runs this same program,
+/// since process ids are reused.
+fn reap_orphans(exe: &Path) {
+    let Some(dir) = exe.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(pid) = name.strip_prefix("llama-server-").and_then(|n| n.strip_suffix(".pid")) else { continue };
+        let (Ok(pid), Ok(owner)) = (pid.parse::<u32>(), std::fs::read_to_string(e.path())) else { continue };
+        let owner_alive = owner.trim().parse::<u32>().is_ok_and(|o| process_exe(o).is_some());
+        if !owner_alive {
+            kill_if_running(pid, exe);
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+fn process_exe(pid: u32) -> Option<PathBuf> {
+    let mut s = sysinfo::System::new().ok()?;
+    let p = sysinfo::Pid::from_u32(pid);
+    s.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[p]), true);
+    Some(s.process(p)?.exe().map(Path::to_path_buf).unwrap_or_default())
+}
+
+fn kill_if_running(pid: u32, exe: &Path) {
+    let Ok(mut s) = sysinfo::System::new() else { return };
+    let p = sysinfo::Pid::from_u32(pid);
+    s.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[p]), true);
+    let same = |e: &Path| std::fs::canonicalize(e).ok().is_some_and(|e| Some(e) == std::fs::canonicalize(exe).ok());
+    if let Some(proc) = s.process(p).filter(|proc| proc.exe().is_some_and(same)) {
+        proc.kill();
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -21,6 +80,8 @@ pub struct ServerConfig {
 
 pub struct LlamaServer {
     child: Child,
+    /// Kept apart: the child forgets its id once it has exited.
+    pid: Option<u32>,
     port: u16,
     cfg: ServerConfig,
     /// Windows closes this job when we exit, even after a crash, which ends
@@ -128,7 +189,12 @@ impl LlamaServer {
                 c.stdout(Stdio::null()).stderr(Stdio::null());
             }
         }
+        reap_orphans(&cfg.exe);
         let child = c.spawn()?;
+        if let Some(pid) = child.id() {
+            let _ = std::fs::write(pid_file(&cfg.exe, pid), std::process::id().to_string());
+            RUNNING.lock().unwrap().push((pid, cfg.exe.clone()));
+        }
         #[cfg(windows)]
         let _job = child.raw_handle().and_then(|h| {
             let mut info = win32job::ExtendedLimitInfo::new();
@@ -137,8 +203,10 @@ impl LlamaServer {
             job.assign_process(h as isize).ok()?;
             Some(job)
         });
+        let pid = child.id();
         let mut s = Self {
             child,
+            pid,
             port,
             cfg,
             #[cfg(windows)]
@@ -193,12 +261,65 @@ impl LlamaServer {
 
     pub async fn stop(&mut self) {
         let _ = self.child.kill().await;
+        self.forget();
+    }
+
+    fn forget(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            RUNNING.lock().unwrap().retain(|(p, _)| *p != pid);
+            let _ = std::fs::remove_file(pid_file(&self.cfg.exe, pid));
+        }
+    }
+}
+
+impl Drop for LlamaServer {
+    /// The child is killed on drop (`kill_on_drop`); its records go with it.
+    fn drop(&mut self) {
+        self.forget();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stand-in for llama-server: a copy of a program that waits.
+    fn stand_in(dir: &Path) -> (PathBuf, std::process::Command) {
+        #[cfg(windows)]
+        let (src, args) = (PathBuf::from(r"C:\Windows\System32\PING.EXE"), ["-n", "60", "127.0.0.1"].as_slice());
+        #[cfg(not(windows))]
+        let (src, args) = (PathBuf::from(if Path::new("/bin/sleep").exists() { "/bin/sleep" } else { "/usr/bin/sleep" }), ["60"].as_slice());
+        let exe = dir.join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" });
+        std::fs::copy(src, &exe).unwrap();
+        let mut c = std::process::Command::new(&exe);
+        c.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+        (exe, c)
+    }
+
+    #[test]
+    fn servers_whose_app_is_gone_are_ended_and_others_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let (exe, mut cmd) = stand_in(d.path());
+        let mut orphan = cmd.spawn().unwrap();
+        let mut owned = cmd.spawn().unwrap();
+        // An owner that has exited: a process that already finished.
+        let mut gone = std::process::Command::new(&exe).arg("--bad-option").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let gone_pid = gone.id();
+        gone.wait().unwrap();
+        std::fs::write(pid_file(&exe, orphan.id()), gone_pid.to_string()).unwrap();
+        std::fs::write(pid_file(&exe, owned.id()), std::process::id().to_string()).unwrap();
+
+        reap_orphans(&exe);
+        let ended = (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            orphan.try_wait().unwrap().is_some()
+        });
+        let kept = owned.try_wait().unwrap().is_none();
+        let _ = owned.kill();
+        let _ = orphan.kill();
+        assert!(ended && kept, "ended {ended}, kept {kept}");
+        assert!(!pid_file(&exe, orphan.id()).exists() && pid_file(&exe, owned.id()).exists());
+    }
 
     #[test]
     fn device_lines_parse() {

@@ -36,3 +36,36 @@ jobs:
         run: cargo test --workspace --exclude manga-translator
       - name: Desktop app compiles
         run: cargo check -p manga-translator
+
+  # Linux is built on the oldest supported Ubuntu, so it runs on newer ones.
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Rust (the release named in rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Linux packages for the app window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: UI type check and build
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - name: Tests
+        run: cargo test --workspace --exclude manga-translator
+      - name: Desktop app compiles
+        run: cargo check -p manga-translator

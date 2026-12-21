@@ -1,4 +1,5 @@
-# Builds the Windows portable zip and installer.
+# Builds the Windows portable zip and installer, the Linux AppImage and .deb,
+# and the macOS .dmg.
 # Run it by hand from the Actions tab, or push a tag such as v0.1.0 to also
 # make a draft release with both files (drafts are visible only to the
 # repository's collaborators until published).
@@ -44,9 +45,50 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  # AppImage and .deb on Linux, a .dmg on macOS (Apple Silicon, ad-hoc signed).
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            files: |
+              target/release/bundle/appimage/*.AppImage
+              target/release/bundle/deb/*.deb
+          - os: macos-15
+            files: target/release/bundle/dmg/*.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Rust (the release named in rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Linux packages for the app window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Build the app and its packages
+        working-directory: app
+        run: |
+          npm ci
+          npx tauri build
+      - name: Upload the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ runner.os }}-packages
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
   draft-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, unix]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

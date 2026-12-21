@@ -634,6 +634,12 @@ pub fn run() {
             app_info,
             suggest_dir,
         ])
-        .run(tauri::generate_context!())
-        .expect("the app window could not open");
+        .build(tauri::generate_context!())
+        .expect("the app window could not open")
+        .run(|_, event| {
+            // Linux and macOS would leave a translation server running.
+            if let tauri::RunEvent::Exit = event {
+                mt_backends::llama_server::stop_all();
+            }
+        });
 }

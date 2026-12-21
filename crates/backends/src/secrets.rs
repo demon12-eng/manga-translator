@@ -7,6 +7,15 @@ use crate::{BackendError, Result};
 
 pub const SERVICE: &str = "manga-translator";
 
+/// Linux desktops without a Secret Service (GNOME Keyring, KWallet) have no
+/// keychain; the other two kinds of reference still work there.
+const NO_KEYCHAIN: &str = if cfg!(target_os = "linux") {
+    " Linux keeps keys in GNOME Keyring or KWallet; if neither is running, set the profile's key to \
+     env:<VARIABLE> and export that variable, or to file:<name> to keep it in a plain-text file only you can read."
+} else {
+    ""
+};
+
 /// A key that cannot be printed by accident.
 #[derive(Clone)]
 pub struct Secret(String);
@@ -89,7 +98,7 @@ impl SecretStore {
         match parse(reference)? {
             KeyRef::Keychain { service, user } => keyring::Entry::new(service, user)
                 .and_then(|e| if value.is_empty() { e.delete_credential() } else { e.set_password(value) })
-                .map_err(|e| BackendError::Other(format!("The system keychain refused the key: {e}"))),
+                .map_err(|e| BackendError::Other(format!("The system keychain refused the key: {e}.{}", NO_KEYCHAIN))),
             KeyRef::Env(v) => Err(BackendError::Other(format!("Set the environment variable {v} yourself."))),
             KeyRef::File(n) => {
                 let mut m = self.read_file();

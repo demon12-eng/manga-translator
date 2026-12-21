@@ -178,6 +178,7 @@ async fn main() -> ExitCode {
             eprintln!("\nStopping after the current page. Press Ctrl+C again to stop at once.");
             c.cancel();
             if tokio::signal::ctrl_c().await.is_ok() {
+                mt_backends::llama_server::stop_all();
                 std::process::exit(130);
             }
         }
