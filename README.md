@@ -77,6 +77,10 @@ can run the app. The script copies them from the local Visual Studio install
 and refuses any that lack a valid Microsoft signature. Settings, models and
 recent projects are kept in `%USERPROFILE%\.manga-translator` either way.
 
+GitHub Actions runs the same script: start **Release** from the Actions tab
+to get both files as downloads, or push a tag such as `v0.1.0` to also get a
+draft release. **CI** runs the tests and builds on every push.
+
 ## Quick start (command line)
 
 The command line alone needs Rust 1.88 or newer (and the Visual Studio C++

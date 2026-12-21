@@ -1,0 +1,4 @@
+# The Rust release used locally and in GitHub Actions.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

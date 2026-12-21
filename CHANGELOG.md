@@ -8,6 +8,10 @@
   Microsoft's C++ runtime and DirectML next to the exe, so the app starts on a
   PC without the Visual C++ Redistributable; each DLL's Microsoft signature is
   checked first. The installer now also carries `DirectML.dll` and `mtl.exe`.
+- GitHub Actions: **CI** tests and builds every push; **Release** builds the
+  zip and installer (and a draft release for `v*` tags). Actions are pinned to
+  commits, and `rust-toolchain.toml` pins Rust 1.100.1.
+- The installer names a publisher and describes the app.
 
 ### 2026-12-20: EPUB import
 

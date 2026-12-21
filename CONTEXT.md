@@ -102,6 +102,13 @@ for llama.cpp).
 3. Release builds for Linux and macOS; installer.
 4. Add more models to the registry after the same audit as the others.
 
+## Release and branches
+
+- `main` is the Windows release line: it must always build and pass CI.
+- Linux and macOS work happens on the `linux-macos` branch until it is tested.
+- Windows downloads come from the **Release** workflow (Actions tab).
+- The app may later be offered free on Steam; nothing is done for that yet.
+
 ## Conventions
 
 - One heavy model in memory at a time; a stage loads its model once per run.
