@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-21)
 
-### 2026-12-21: page choice and slanted gutters (branch `linux-macos`)
+First release: Windows (portable zip and installer), Linux (AppImage, .deb)
+and macOS (Apple Silicon .dmg, not signed by an Apple developer account).
+
+### 2026-12-21: page choice and slanted gutters
 
 - **Pick several pages**: `Ctrl`+click adds or removes a page, `Shift`+click
   picks a run; **These N pages** acts on all of them.
@@ -18,7 +21,7 @@
   detected from now on; existing pages keep their order unless detection is
   redone.
 
-### 2026-12-21: novels, any language, several languages (branch `linux-macos`)
+### 2026-12-21: novels, any language, several languages
 
 - **Home screen** asks what to translate: manga and comics, or novels and
   light novels. The choice is remembered; dropping a file also picks it.
@@ -41,7 +44,7 @@
   `--grey`, `--quality` on the command line). Ideas taken from reCBZ, no code
   (it is GPL-3.0).
 
-### 2026-12-21: Linux and macOS (branch `linux-macos`)
+### 2026-12-21: Linux and macOS
 
 - The app ends its translation servers when it exits, and the next start ends
   servers left behind by a crash (only if their process still runs the same

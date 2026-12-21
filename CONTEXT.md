@@ -13,9 +13,9 @@ this file with every push.
 | Models and registry (`crates/models`) | Done: pinned registry, downloader, hash and structure checks. |
 | CLI (`mtl`) | Done. |
 | Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. Portable zip and NSIS installer from `scripts/release.ps1`. |
-| macOS and Linux | Branch `linux-macos`: packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
-| Languages | Branch `linux-macos`: comics from 15 source languages (manga-ocr for Japanese, PaddleOCR for the rest), 28 targets; several languages per project. |
-| Novels | Branch `linux-macos`: book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML, export EPUB/DOCX/TXT/MD/HTML. |
+| macOS and Linux | Packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
+| Languages | Comics from 15 source languages (manga-ocr for Japanese, PaddleOCR for the rest), 28 targets; several languages per project. |
+| Novels | Book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML, export EPUB/DOCX/TXT/MD/HTML. |
 
 ### Verified on the development machine
 
@@ -50,7 +50,7 @@ for llama.cpp).
   be driven remotely; the commands behind them were called directly), model
   download from the Models tab, saving an API key.
 
-- Branch `linux-macos`, on Windows: 88 tests pass, including the PaddleOCR
+- On Windows: 91 tests pass, including the PaddleOCR
   readers on lettered sample lines (`MT_MODELS` set): English, Spanish,
   German, Korean and Chinese read back exactly; Russian 0.94 (a stray mark
   from the Ё dots). Novel import and export of every format read back by the
@@ -62,7 +62,7 @@ for llama.cpp).
 
 ### Not verified yet
 
-- Branch `linux-macos`: the novel path and the language switching in the real
+- The novel path and the language switching in the real
   desktop app with a real model; real-world EPUB, DOCX and TXT novels;
   PaddleOCR on real comic pages (only lettered sample lines were tried).
 - Vietnamese, Thai, Arabic and Hindi pages cannot be read (no reader in the
@@ -137,9 +137,11 @@ for llama.cpp).
 
 ## Release and branches
 
-- `main` is the Windows release line: it must always build and pass CI.
-- Linux and macOS work happens on the `linux-macos` branch until it is tested.
-- Windows downloads come from the **Release** workflow (Actions tab).
+- `main` is the release line: it must always build and pass CI on Windows,
+  macOS and Linux. Larger work goes on a branch first (`linux-macos` was
+  merged for 0.1.0).
+- Releases: push a `v*` tag; the **Release** workflow builds every package
+  and makes a draft release, which the owner publishes.
 - The app may later be offered free on Steam; nothing is done for that yet.
 - Microsoft Store: the owner has a Partner Center account and a reserved app
   name. Plan: an MSIX package submitted there (the Store signs it), once the

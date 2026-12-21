@@ -111,8 +111,7 @@ draft release. **CI** runs the tests and builds on every push.
 
 ### Linux and macOS
 
-Work in progress on the `linux-macos` branch; the **Release** workflow there
-builds an AppImage and a `.deb` for Linux (x86-64; Ubuntu 24.04, Debian 13,
+The **Release** workflow also builds an AppImage and a `.deb` for Linux (x86-64; Ubuntu 24.04, Debian 13,
 Fedora 40 or newer, since the bundled ONNX Runtime needs glibc 2.38) and a
 `.dmg` for macOS (Apple Silicon, macOS 12 or newer).
 
