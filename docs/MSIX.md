@@ -99,7 +99,8 @@ delete the certificate from *Manage computer certificates* → *Trusted People*.
    Store runs the same checks.
 3. In Partner Center, under *Packages*, upload the `.msix`.
 4. **Restricted capability:** the package declares `runFullTrust`, which every
-   packaged desktop app needs. Partner Center asks why; a suitable answer:
+   packaged desktop app needs. Partner Center may ask why (it did not for the
+   first submission); a suitable answer:
    *"Manga Translator is a desktop (Win32) app packaged with the Desktop
    Bridge. It needs full trust to read the comic and book files the user
    chooses, write translated files where the user saves them, and start the
@@ -125,9 +126,8 @@ Certification Kit has not been run.
 
 ## Not done yet
 
-- Partner Center: Pricing and Properties are filled in (Books + reference /
-  Reference, secondary Utilities + tools; privacy policy URL; generative AI
-  declared; 8 GB memory minimum). Age ratings, Packages and Store listings are
-  not done.
+- Submission 1 (version 1.1.0.0) was sent for certification on 2026-12-21:
+  Books + reference / Reference, rated 3+ / Everyone, English listing with
+  five screenshots of an original sample page.
 - No Arm64 package.
 - No GitHub Actions job for the MSIX; it is built locally.
