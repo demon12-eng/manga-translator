@@ -66,8 +66,7 @@ Supporter Pack.
    > to Play. It was created as a paid app by mistake, has never been released
    > and has no purchasers. Its paid Supporter Pack DLC (5937110) should stay
    > paid. Thank you.
-4. **Store tags:** edit them on the store page itself (sign in to
-   store.steampowered.com, open the app in beta mode).
+4. ~~Store tags~~ (done).
 5. **Publish Steamworks settings:** App Admin → Publish, so the new name,
    install folder, launch option and depot settings take effect.
 6. **Upload the build** (below), set it live on the `default` branch, then
