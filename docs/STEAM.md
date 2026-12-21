@@ -55,15 +55,14 @@ Done in Steamworks: logo position, store tags, Supporter Pack price (US$2.99,
 exchange-rate conversion only), app converted to **Free to Play** on its
 pricing page (no Valve ticket needed), a 30-second gameplay trailer, "no EULA",
 "no redistributables" (the Visual C++ runtime ships next to the exe), and the
-Steamworks settings published.
+Steamworks settings published. Release date for both the app and the
+Supporter Pack: **Thursday 28 January 2027**, 12:00 PM US Central, shown to
+customers as "Coming Soon". The Supporter Pack's checklists are complete; it
+appears on the app's store page once its own page has passed review.
 
-1. **Release date:** the app's date (1 Sep 2026) has passed and the Supporter
-   Pack has none. Set both, the pack on or after the app. The DLC only shows
-   on the app's store page once its own page has passed review, and its
-   checklist needs this date first.
-2. **Upload the build** (below), set it live on `default`, and run it through
+1. **Upload the build** (below), set it live on `default`, and run it through
    Steam for 5 minutes (the last two build-checklist items).
-3. **Submit for review:** the app's store page (*Mark as ready for review*),
+2. **Submit for review:** the app's store page (*Mark as ready for review*),
    then the build, then the Supporter Pack's store page.
 
 ## Uploading a build
