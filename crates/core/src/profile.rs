@@ -181,13 +181,16 @@ impl Default for Inpaint {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Typeset {
-    /// Dialogue and narration.
+    /// Speech bubbles.
     pub font: String,
     /// Lines the original letters larger than the page's other dialogue.
     /// Empty: the dialogue font.
     pub shout_font: String,
     /// Replaced sound effects.
     pub sfx_font: String,
+    /// Text outside speech bubbles: narration boxes, side text and notes
+    /// beside sound effects. Empty: the dialogue font.
+    pub box_font: String,
     pub bold: bool,
     /// Comic lettering is traditionally all capitals.
     pub uppercase: bool,
@@ -201,6 +204,7 @@ impl Default for Typeset {
             font: "Comic Neue".into(),
             shout_font: "Bangers".into(),
             sfx_font: "Bangers".into(),
+            box_font: String::new(),
             bold: true,
             uppercase: true,
             min_size_pt: 8.0,

@@ -18,7 +18,7 @@ on MangaDex in December 2026. The guide's pages are not stored in this repositor
 | Split long words at syllables, never mid-sound | Syllables come from the TeX hyphenation patterns (the `hypher` crate). Words under 7 letters, names, and contractions are never split; each end keeps three letters | `text.rs` `syllables` |
 | Shout it loud; don't make exclamations too small | Each line's original lettering size is measured from the text mask. A line lettered 1.35 × larger than the page's usual dialogue is a shout: it gets the shout font and up to 2 × the size | `stages.rs` `loudness` |
 | Look at the raw for size | The same measure keeps small asides and whispers (0.75 × or less) smaller than the dialogue around them | `stages.rs` `loudness` |
-| Font roles: dialogue, shouts, sound effects | Profile settings `font`, `shout_font`, `sfx_font`; per-region overrides in the editor | `profile.rs` `Typeset` |
+| Font roles: dialogue, shouts, narration and side text, sound effects | Profile settings `font`, `shout_font`, `box_font`, `sfx_font`; per-region overrides in the editor. A shout outside a bubble gets the shout font | `stages.rs` `role_font` |
 | Same fonts in every chapter | Fonts live in the profile, which a project keeps | `profile.rs` |
 | Strokes on text over art | A white or black outline when the text sits on art rather than a plain bubble | `stages.rs` `surroundings` |
 | Hearts, stars and notes: keep them with the text | ♥ ♡ ☆ ★ ♪ and anything else the font lacks come from the bundled Noto Sans JP, glued to the word before | `lib.rs` `shape` |
@@ -32,8 +32,10 @@ on MangaDex in December 2026. The guide's pages are not stored in this repositor
   be redistributed. Comic Neue, the bundled default, is a Comic Sans redesign, the
   look the guide warns against. Put a lettering font you are licensed to use in
   `~/.manga-translator/fonts` and choose it in the profile.
-- **Separate fonts for narration, handwritten side notes and deep thoughts.**
-  Only dialogue, shouts and sound effects have their own font.
+- **Telling narration from handwritten side notes, and thoughts from speech.**
+  The detector only knows text inside a bubble from text outside one, so
+  narration boxes and side notes share the box font, and thought bubbles get
+  the dialogue font.
 - **Curved, warped or skewed text** on banners, signs and phone screens.
 - **Scattered shouts** (letters placed one by one) and **cut-off text** behind a
   foreground object.

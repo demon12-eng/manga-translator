@@ -186,7 +186,9 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
       <h3 className="span" style={{ marginTop: 8 }}>
         Lettering
       </h3>
-      <span className="muted">Dialogue font</span>
+      <span className="muted" title="Speech bubbles">
+        Dialogue font
+      </span>
       <FontSelect fonts={fonts} value={p.typeset.font} onChange={(font) => set("typeset", { font })} />
       <span className="muted" title="Used where the original letters a line larger than the rest of the page">
         Shout font
@@ -203,6 +205,15 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
         value={p.typeset.sfx_font}
         same="Same as dialogue"
         onChange={(sfx_font) => set("typeset", { sfx_font })}
+      />
+      <span className="muted" title="Narration boxes, text outside bubbles and notes beside sound effects">
+        Box and side-text font
+      </span>
+      <FontSelect
+        fonts={fonts}
+        value={p.typeset.box_font}
+        same="Same as dialogue"
+        onChange={(box_font) => set("typeset", { box_font })}
       />
       <span className="muted">Style</span>
       <div className="row">

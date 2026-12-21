@@ -88,6 +88,8 @@ export interface Profile {
     /** Lines the original letters larger; "" = the dialogue font. */
     shout_font: string;
     sfx_font: string;
+    /** Narration boxes and side text; "" = the dialogue font. */
+    box_font: string;
     bold: boolean;
     uppercase: boolean;
     min_size_pt: number;

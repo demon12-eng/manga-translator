@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 2026-12-20: box font
+
+- New profile setting `box_font` for text outside speech bubbles: narration
+  boxes, side text and notes beside sound effects. Empty means the dialogue
+  font, which is the default, so existing pages look the same.
+
 ### 2026-12-20: lettering rules
 
 - Line breaks prefer the ends of sentences and clauses and avoid ending a line

@@ -273,6 +273,21 @@ pub fn letter_size(text: &str, b: [i32; 4]) -> Option<f32> {
     Some(lo)
 }
 
+/// The profile font for a line's role. An empty setting falls back to the
+/// dialogue font. Shouts win over boxes: a shout is a shout wherever it is.
+fn role_font(set: &crate::profile::Typeset, kind: RegionKind, note: bool, scale: f32) -> &str {
+    fn pick(f: &str) -> Option<&str> {
+        (!f.is_empty()).then_some(f)
+    }
+    let chosen = match kind {
+        RegionKind::Sfx if !note => pick(&set.sfx_font),
+        _ if scale > 1.0 => pick(&set.shout_font),
+        RegionKind::FreeText | RegionKind::Sfx => pick(&set.box_font),
+        RegionKind::BubbleText => None,
+    };
+    chosen.unwrap_or(&set.font)
+}
+
 /// For each region, how its original lettering compares with the page's
 /// usual dialogue: above 1 for a shout, below 1 for an aside.
 fn loudness(regions: &[Region], mask: Option<&GrayImage>) -> Vec<f32> {
@@ -347,13 +362,9 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
         };
         let loose = if sfx { None } else { bubble_area(&img, &regions, i, 0.35) };
         let scale = if r.style.size_pt.is_some() { 1.0 } else { loud[i] };
-        let font = match () {
-            _ if sfx && !note && !set.sfx_font.is_empty() => &set.sfx_font,
-            _ if scale > 1.0 && !set.shout_font.is_empty() => &set.shout_font,
-            _ => &set.font,
-        };
+        let font = role_font(set, r.kind, note, scale);
         let mut style = Style {
-            font: r.style.font.clone().unwrap_or_else(|| font.clone()),
+            font: r.style.font.clone().unwrap_or_else(|| font.to_string()),
             bold: r.style.bold.unwrap_or(set.bold),
             italic: r.style.italic.unwrap_or(false),
             uppercase: set.uppercase,
@@ -567,6 +578,29 @@ fn beside(regions: &[Region], i: usize, size: f32, w: u32, h: u32) -> Area {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_of_text_gets_its_font() {
+        let mut set = crate::profile::Typeset {
+            font: "Talk".into(),
+            shout_font: "Loud".into(),
+            sfx_font: "Bang".into(),
+            box_font: "Box".into(),
+            ..Default::default()
+        };
+        let f = |set: &crate::profile::Typeset, k, note, scale| role_font(set, k, note, scale).to_string();
+        assert_eq!(f(&set, RegionKind::BubbleText, false, 1.0), "Talk");
+        assert_eq!(f(&set, RegionKind::BubbleText, false, 1.5), "Loud");
+        assert_eq!(f(&set, RegionKind::FreeText, false, 1.0), "Box");
+        assert_eq!(f(&set, RegionKind::FreeText, false, 0.8), "Box");
+        assert_eq!(f(&set, RegionKind::FreeText, false, 1.5), "Loud");
+        assert_eq!(f(&set, RegionKind::Sfx, false, 1.0), "Bang");
+        assert_eq!(f(&set, RegionKind::Sfx, true, 1.0), "Box");
+        set.box_font.clear();
+        set.shout_font.clear();
+        assert_eq!(f(&set, RegionKind::FreeText, false, 1.0), "Talk");
+        assert_eq!(f(&set, RegionKind::BubbleText, false, 1.5), "Talk");
+    }
 
     #[test]
     fn shouts_and_asides_are_told_by_the_size_of_the_original() {

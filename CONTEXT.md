@@ -20,7 +20,7 @@ this file with every push.
 Windows 11, Ryzen 9 5950X, 64 GB, Radeon RX 6900 XT (DirectML for ONNX, Vulkan
 for llama.cpp).
 
-- `cargo test --workspace`: 65 tests pass.
+- `cargo test --workspace`: 66 tests pass.
 - Two test pages (Pepper&Carrot by David Revoy, CC BY 4.0, relettered in
   Japanese, plus a synthetic black-and-white page) translated end to end:
   - "Local, 8 GB GPU" (PLaMo 8B): 45 s for both pages including model loading.
