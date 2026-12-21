@@ -246,6 +246,8 @@ export function langName(code: string): string {
 export const api = {
   appInfo: () => invoke<{ version: string; home: string; pdf: boolean }>("app_info"),
   recent: () => invoke<Recent[]>("recent"),
+  forgetRecent: (dir: string) => invoke<void>("forget_recent", { dir }),
+  clearRecent: () => invoke<void>("clear_recent"),
   openProject: (dir: string) => invoke<ProjectInfo>("open_project", { dir }),
   closeProject: () => invoke<void>("close_project"),
   createProject: (inputs: string[], dir: string, profile: string, source?: string, target?: string) =>

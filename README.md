@@ -110,7 +110,9 @@ Both carry Microsoft's C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`) and
 `DirectML.dll` next to the exe, so a PC without the Visual C++ Redistributable
 can run the app. The script copies them from the local Visual Studio install
 and refuses any that lack a valid Microsoft signature. Settings, models and
-recent projects are kept in `%USERPROFILE%\.manga-translator` either way.
+recent projects are kept in `%USERPROFILE%\.manga-translator` either way (the
+recent list is `recent.json`; **Clear list** on the home screen empties it, and
+the × on an entry removes that one).
 
 GitHub Actions runs the same script: start **Release** from the Actions tab
 to get both files as downloads, or push a tag such as `v0.1.0` to also get a

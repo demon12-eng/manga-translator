@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Recent projects**: **Clear list** empties the list (after asking), and the
+  × that appears on each entry when you point at it takes that one off. Only
+  the list changes: the projects stay in their folders and **Open a project…**
+  opens them again.
+
 ## 0.1.2 (2026-12-21)
 
 - **Reader mode**: **Read** shows the pages full screen as a reader sees them,

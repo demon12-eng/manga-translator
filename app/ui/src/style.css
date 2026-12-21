@@ -249,6 +249,22 @@ label.check {
 .list-item:hover {
   background: var(--panel-2);
 }
+.list-item button.forget {
+  background: none;
+  border: none;
+  padding: 0 6px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+  opacity: 0;
+}
+.list-item:hover button.forget,
+.list-item button.forget:focus-visible {
+  opacity: 1;
+}
+.list-item button.forget:hover {
+  color: var(--text);
+}
 table.grid {
   border-collapse: collapse;
   width: 100%;

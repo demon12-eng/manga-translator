@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import icon from "./icon.png";
 import {
   api,
@@ -40,6 +40,21 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
     setSource("");
     setTarget("");
   };
+
+  function forgetRecent(dir: string) {
+    setRecent((v) => v.filter((r) => r.dir !== dir));
+    api.forgetRecent(dir).catch((e) => setError(message(e)));
+  }
+
+  async function clearRecent() {
+    const ok = await ask(
+      `Clear the list of ${recent.length} recent projects?\n\nOnly the list is emptied. The projects stay in their folders, and "Open a project…" opens them again.`,
+      { kind: "warning", okLabel: "Clear list" },
+    );
+    if (!ok) return;
+    setRecent([]);
+    api.clearRecent().catch((e) => setError(message(e)));
+  }
 
   useEffect(() => {
     api.recent().then(setRecent).catch((e) => setError(message(e)));
@@ -274,6 +289,11 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
           <div className="card">
             <div className="row">
               <h2 className="grow">Recent projects</h2>
+              {recent.length > 0 && (
+                <button title="Empty this list. The projects themselves are not deleted." onClick={clearRecent}>
+                  Clear list
+                </button>
+              )}
               <button onClick={openExisting}>Open a project…</button>
             </div>
             {recent.length === 0 && <span className="muted">None yet.</span>}
@@ -282,6 +302,17 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                 <strong>{r.name}</strong>
                 <span className="badge">{r.kind === "novel" ? "Book" : "Comic"}</span>
                 <span className="muted small grow">{r.dir}</span>
+                <button
+                  className="forget"
+                  title="Remove from this list. The project itself is not deleted."
+                  aria-label={`Remove ${r.name} from recent projects`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    forgetRecent(r.dir);
+                  }}
+                >
+                  ×
+                </button>
               </div>
             ))}
           </div>

@@ -132,6 +132,34 @@ fn recent(app: State<App>) -> Vec<Recent> {
         .collect()
 }
 
+/// Takes one project off the recent list (`Some(dir)`), or empties it (`None`).
+/// Only the list changes: the project folders are left alone.
+fn forget(home: &Path, dir: Option<&str>) -> std::io::Result<()> {
+    let f = recent_file(home);
+    match dir {
+        None => match std::fs::remove_file(&f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+        Some(dir) => {
+            let mut v: Vec<Recent> =
+                std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            v.retain(|r| r.dir != dir);
+            std::fs::write(f, serde_json::to_string_pretty(&v).unwrap_or_default())
+        }
+    }
+}
+
+#[tauri::command]
+fn forget_recent(app: State<App>, dir: String) -> Res<()> {
+    forget(&app.engine.home, Some(&dir)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_recent(app: State<App>) -> Res<()> {
+    forget(&app.engine.home, None).map_err(|e| e.to_string())
+}
+
 fn info(p: &Project) -> Res<ProjectInfo> {
     Ok(ProjectInfo {
         dir: p.dir().to_string_lossy().into(),
@@ -889,6 +917,8 @@ pub fn run() {
         .register_uri_scheme_protocol("mtl", |ctx, req| serve(&ctx.app_handle().state::<App>(), &req))
         .invoke_handler(tauri::generate_handler![
             recent,
+            forget_recent,
+            clear_recent,
             open_project,
             close_project,
             create_project,
@@ -943,4 +973,25 @@ pub fn run() {
                 mt_backends::llama_server::stop_all();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_takes_one_entry_or_clears_the_list() {
+        let home = std::env::temp_dir().join(format!("mtl-recent-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        for d in ["a", "b", "c"] {
+            remember(&home, Path::new(d), d.to_uppercase(), "comic");
+        }
+        forget(&home, Some("b")).unwrap();
+        let v: Vec<Recent> = serde_json::from_str(&std::fs::read_to_string(recent_file(&home)).unwrap()).unwrap();
+        assert_eq!(v.iter().map(|r| r.dir.as_str()).collect::<Vec<_>>(), ["c", "a"]);
+        forget(&home, None).unwrap();
+        assert!(!recent_file(&home).exists());
+        forget(&home, None).unwrap(); // clearing an empty list is fine
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 }
