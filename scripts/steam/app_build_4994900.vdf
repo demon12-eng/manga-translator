@@ -1,0 +1,21 @@
+"AppBuild"
+{
+	"AppID" "4994900"
+	"Desc" "Ori's Manga Translator 0.1.0 (Windows)"
+	// Paths are relative to this file. Run scripts\release.ps1 first.
+	"ContentRoot" "..\..\release\Manga-Translator-0.1.0-windows-x64\"
+	"BuildOutput" "..\..\target-steam\"
+	"Preview" "0"
+	"Depots"
+	{
+		"4994901"
+		{
+			"FileMapping"
+			{
+				"LocalPath" "*"
+				"DepotPath" "."
+				"recursive" "1"
+			}
+		}
+	}
+}

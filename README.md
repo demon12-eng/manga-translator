@@ -114,6 +114,11 @@ draft release. **CI** runs the tests and builds on every push.
 `scripts\msix.ps1` builds an MSIX package for the Microsoft Store, with the
 translation engine and the PDF reader inside it. See [docs/MSIX.md](docs/MSIX.md).
 
+### Steam
+
+`scripts\steam\app_build_4994900.vdf` uploads the Windows build with
+`steamcmd`. See [docs/STEAM.md](docs/STEAM.md).
+
 ### Linux and macOS
 
 The **Release** workflow also builds an AppImage and a `.deb` for Linux (x86-64; Ubuntu 24.04, Debian 13,
