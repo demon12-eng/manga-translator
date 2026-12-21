@@ -59,7 +59,11 @@ Copy-Item "$target\release\manga-translator.exe" "$stage\Manga Translator.exe"
 Copy-Item "$redist\*" $stage
 Copy-Item LICENSE, THIRD_PARTY.md, README.md $stage
 Remove-Item "$out\$name.zip" -ErrorAction SilentlyContinue
-Compress-Archive -Path $stage -DestinationPath "$out\$name.zip" -CompressionLevel Optimal
+# tar (bsdtar, part of Windows) writes "/" between folders as the zip format
+# requires; Windows PowerShell's Compress-Archive writes "\", which other
+# systems and some tools read as part of the file name.
+tar.exe -a -c -f "$out\$name.zip" -C $out $name
+if ($LASTEXITCODE -ne 0) { throw "zip failed" }
 
 $setup = Get-ChildItem "$target\release\bundle\nsis\*_x64-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
 Copy-Item $setup.FullName "$out\$name-setup.exe" -Force

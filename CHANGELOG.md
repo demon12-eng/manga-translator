@@ -17,6 +17,9 @@ and macOS (Apple Silicon .dmg, not signed by an Apple developer account).
   links clang's runtime library, and needs macOS 13.4 or newer, as the
   bundled ONNX Runtime does.
 - `mtl models list --json` prints one JSON object per model.
+- The portable zip now stores folder names with `/`, as zip files must; the
+  old one used `\`, which unzip tools outside Windows read as part of the name.
+  The release workflow now attaches the zip itself and the Linux packages.
 
 ### 2026-12-21: page choice and slanted gutters
 

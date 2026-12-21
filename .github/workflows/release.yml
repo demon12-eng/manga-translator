@@ -32,11 +32,13 @@ jobs:
         run: npm ci
       - name: Build zip and installer
         run: powershell -ExecutionPolicy Bypass -File scripts\release.ps1
+      # Inside an ordinary artifact: an unwrapped .zip would be unpacked on
+      # download, and the release would get its files instead of the zip.
       - name: Upload the zip
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: windows-zip
           path: release/*-windows-x64.zip
-          archive: false
           if-no-files-found: error
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -101,6 +103,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -la release
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+          # The Linux packages arrive in subfolders (appimage/, deb/).
+          mapfile -t files < <(find release -type f | sort)
+          printf '%s\n' "${files[@]}"
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --draft --title "Manga Translator ${GITHUB_REF_NAME#v}" --generate-notes
