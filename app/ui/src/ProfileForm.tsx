@@ -1,5 +1,16 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, type ModelView, type Profile } from "./api";
+
+/** The model list's last choice, which asks for a file instead. */
+const OWN_FILE = "\u0000own-file";
+const PROMPTS: [string, string][] = [
+  ["", "Automatic"],
+  ["json", "General instructions (most chat models)"],
+  ["hy-mt2", "Hy-MT2"],
+  ["plamo", "PLaMo Translate"],
+];
+const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 const BACKENDS: Record<Profile["translate"]["backend"], string> = {
   "llama-server": "Bundled llama.cpp (this computer)",
@@ -97,16 +108,48 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
       </select>
       <span className="muted">Model</span>
       {local ? (
-        <select value={t.model} onChange={(e) => set("translate", { model: e.target.value })}>
-          {!translators.some((m) => m.id === t.model) && <option>{t.model}</option>}
+        <select
+          value={t.model}
+          title={t.model}
+          onChange={async (e) => {
+            if (e.target.value !== OWN_FILE) {
+              set("translate", { model: e.target.value });
+              return;
+            }
+            const file = await open({
+              title: "Choose a translation model",
+              filters: [{ name: "GGUF model", extensions: ["gguf"] }],
+            });
+            if (typeof file === "string") set("translate", { model: file });
+          }}
+        >
+          {!translators.some((m) => m.id === t.model) && <option value={t.model}>{fileName(t.model)}</option>}
           {translators.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name} {m.installed ? "" : "(not downloaded)"}
             </option>
           ))}
+          <option value={OWN_FILE}>Your own model file (.gguf)…</option>
         </select>
       ) : (
         <input type="text" value={t.model} onChange={(e) => set("translate", { model: e.target.value })} />
+      )}
+      {(local || t.backend === "openai-compat") && (
+        <>
+          <span className="muted" title="How the request is worded. Automatic goes by the model's name.">
+            Prompt format
+          </span>
+          <select
+            value={t.prompt_style ?? ""}
+            onChange={(e) => set("translate", { prompt_style: e.target.value || null })}
+          >
+            {PROMPTS.map(([v, n]) => (
+              <option key={v} value={v}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </>
       )}
       {t.backend === "openai-compat" && (
         <>

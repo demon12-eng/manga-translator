@@ -112,7 +112,44 @@ fn regions_from(found: &[Detection], mask: &GrayImage) -> Vec<Region> {
             out.push(Region { bubble: Some(to_xywh(&b.b)), ..Region::new(RegionKind::BubbleText, bbox) });
         }
     }
-    out
+    join_columns(out)
+}
+
+/// The detector often boxes the columns of one block of text separately.
+/// Lettered apart, the English pieces would read in the wrong order and be
+/// translated without each other, so they are joined: text sharing a bubble,
+/// and side-by-side vertical columns outside bubbles.
+fn join_columns(mut v: Vec<Region>) -> Vec<Region> {
+    fn together(a: &Region, b: &Region) -> bool {
+        match (a.bubble, b.bubble) {
+            (Some(x), Some(y)) => x == y,
+            (None, None) => {
+                let (a, b) = (a.bbox, b.bbox);
+                let upright = |r: [i32; 4]| r[3] >= r[2];
+                let overlap = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+                let gap = a[0].max(b[0]) - (a[0] + a[2]).min(b[0] + b[2]);
+                upright(a)
+                    && upright(b)
+                    && overlap as f32 >= a[3].min(b[3]) as f32 * 0.5
+                    && gap as f32 <= a[2].min(b[2]) as f32 * 0.4
+            }
+            _ => false,
+        }
+    }
+    'again: loop {
+        for i in 0..v.len() {
+            for j in i + 1..v.len() {
+                if together(&v[i], &v[j]) {
+                    let (a, b) = (v[i].bbox, v.remove(j).bbox);
+                    let (x0, y0) = (a[0].min(b[0]), a[1].min(b[1]));
+                    let (x1, y1) = ((a[0] + a[2]).max(b[0] + b[2]), (a[1] + a[3]).max(b[1] + b[3]));
+                    v[i].bbox = [x0, y0, x1 - x0, y1 - y0];
+                    continue 'again;
+                }
+            }
+        }
+        return v;
+    }
 }
 
 // ---------------------------------------------------------------------- ocr
@@ -123,15 +160,58 @@ pub fn ocr(project: &Project, page: &Page, model: &MangaOcr) -> Result<Vec<Regio
     for r in regions.iter_mut().filter(|r| !r.source_edited) {
         let b = rect(&r.bbox, 3, page.width, page.height);
         let crop = imageops::crop_imm(&img, b[0], b[1], b[2] - b[0], b[3] - b[1]).to_image();
-        let read = model.read(&crop)?;
-        r.ocr_conf = Some(read.confidence as f64);
-        r.source_text = if has_words(&read.text) { read.text } else { String::new() };
+        // The model sees a square: a long line is read a piece at a time.
+        let (mut text, mut conf) = (String::new(), 1f32);
+        for (x0, x1) in line_pieces(&crop) {
+            let piece = imageops::crop_imm(&crop, x0, 0, x1 - x0, crop.height()).to_image();
+            let read = model.read(&piece)?;
+            text.push_str(&read.text);
+            conf = conf.min(read.confidence);
+        }
+        r.ocr_conf = Some(conf as f64);
+        r.source_text = if has_words(&text) { text } else { String::new() };
         r.review = None;
+    }
+    // Short kana is a sound effect, unless it is hiragana read with
+    // confidence and lettered like the dialogue: then it is speech. Katakana
+    // effects are often misread, which makes their size unreliable.
+    let mask = image::open(project.file("masks", page)).ok().map(|m| m.into_luma8());
+    let sizes = letter_sizes(&regions, mask.as_ref());
+    let usual = usual_size(&regions, &sizes);
+    for (r, size) in regions.iter_mut().zip(sizes) {
         if !r.edited && r.kind != RegionKind::BubbleText {
-            r.kind = if is_sound(&r.source_text) { RegionKind::Sfx } else { RegionKind::FreeText };
+            let katakana = r.source_text.chars().any(|c| matches!(c, '\u{30a1}'..='\u{30fa}'));
+            let sure = r.ocr_conf.is_some_and(|c| c >= LOW_CONFIDENCE as f64);
+            let spoken = match (size, usual) {
+                (Some(s), Some(u)) => !katakana && sure && s / u > QUIET && s / u < LOUD,
+                _ => false,
+            };
+            r.kind = if is_sound(&r.source_text) && !spoken { RegionKind::Sfx } else { RegionKind::FreeText };
         }
     }
     Ok(regions)
+}
+
+/// Column ranges of a horizontal line cut into pieces no wider than about
+/// three times its height, each cut in the emptiest column near its place.
+fn line_pieces(crop: &RgbImage) -> Vec<(u32, u32)> {
+    let (w, h) = crop.dimensions();
+    if w <= h * 4 {
+        return vec![(0, w)];
+    }
+    let ink: Vec<u32> =
+        (0..w).map(|x| (0..h).filter(|&y| crop.get_pixel(x, y).0.iter().map(|&v| v as u32).sum::<u32>() < 384).count() as u32).collect();
+    let n = w.div_ceil(h * 3);
+    let reach = h / 2;
+    let mut cuts = vec![0];
+    for k in 1..n {
+        let at = w * k / n;
+        let (lo, hi) = (at.saturating_sub(reach).max(cuts[cuts.len() - 1] + 1), (at + reach).min(w - 1));
+        let best = (lo..=hi).min_by_key(|&x| (ink[x as usize], x.abs_diff(at))).unwrap_or(at);
+        cuts.push(best);
+    }
+    cuts.push(w);
+    cuts.windows(2).map(|c| (c[0], c[1])).filter(|(a, b)| b > a).collect()
 }
 
 /// A reading without a single word or mark of feeling is a false detection.
@@ -170,14 +250,7 @@ pub fn inpaint<'a>(
     let reach = |r: &Region| (r.bbox[2].min(r.bbox[3]) / 12).clamp(4, 20) + grow as i32;
     let mut mask = GrayImage::new(w, h);
     for r in &targets {
-        let b = rect(&r.bbox, reach(r), w, h);
-        for y in b[1]..b[3] {
-            for x in b[0]..b[2] {
-                if full.get_pixel(x, y)[0] > 127 {
-                    mask.put_pixel(x, y, Luma([255]));
-                }
-            }
-        }
+        take_marks(&full, &mut mask, rect(&r.bbox, reach(r), w, h));
     }
     let mut mask = fill::dilate(&mask, grow);
     for r in &targets {
@@ -193,6 +266,46 @@ pub fn inpaint<'a>(
         }
     }
     util::save_png(&project.file("clean", page), &DynamicImage::ImageRgb8(img))
+}
+
+/// Copies into `out` the marks of `full` that lie mostly inside `b`, whole:
+/// a character of a neighbouring note that pokes into the box is left alone,
+/// and one that pokes out of it is still erased entirely.
+fn take_marks(full: &GrayImage, out: &mut GrayImage, b: [u32; 4]) {
+    let (w, h) = full.dimensions();
+    // A mark is followed this far outside the box at most.
+    let m = (b[2] - b[0]).max(b[3] - b[1]) / 2;
+    let win = [b[0].saturating_sub(m), b[1].saturating_sub(m), (b[2] + m).min(w), (b[3] + m).min(h)];
+    let (ww, wh) = ((win[2] - win[0]) as usize, (win[3] - win[1]) as usize);
+    let at = |x: u32, y: u32| (y - win[1]) as usize * ww + (x - win[0]) as usize;
+    let mut seen = vec![false; ww * wh];
+    let ink = |x: u32, y: u32| full.get_pixel(x, y)[0] > 127;
+    let inside = |x: u32, y: u32| x >= b[0] && x < b[2] && y >= b[1] && y < b[3];
+    for y in b[1]..b[3] {
+        for x in b[0]..b[2] {
+            if !ink(x, y) || seen[at(x, y)] {
+                continue;
+            }
+            let (mut mark, mut stack, mut within) = (Vec::new(), vec![(x, y)], 0usize);
+            seen[at(x, y)] = true;
+            while let Some((px, py)) = stack.pop() {
+                mark.push((px, py));
+                within += inside(px, py) as usize;
+                let near = [(px.wrapping_sub(1), py), (px + 1, py), (px, py.wrapping_sub(1)), (px, py + 1)];
+                for (nx, ny) in near {
+                    if nx >= win[0] && nx < win[2] && ny >= win[1] && ny < win[3] && !seen[at(nx, ny)] && ink(nx, ny) {
+                        seen[at(nx, ny)] = true;
+                        stack.push((nx, ny));
+                    }
+                }
+            }
+            if within * 2 >= mark.len() {
+                for (px, py) in mark {
+                    out.put_pixel(px, py, Luma([255]));
+                }
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ typeset
@@ -275,35 +388,51 @@ pub fn letter_size(text: &str, b: [i32; 4]) -> Option<f32> {
 
 /// The profile font for a line's role. An empty setting falls back to the
 /// dialogue font. Shouts win over boxes: a shout is a shout wherever it is.
-fn role_font(set: &crate::profile::Typeset, kind: RegionKind, note: bool, scale: f32) -> &str {
+fn role_font(set: &crate::profile::Typeset, kind: RegionKind, note: bool, shout: bool) -> &str {
     fn pick(f: &str) -> Option<&str> {
         (!f.is_empty()).then_some(f)
     }
     let chosen = match kind {
         RegionKind::Sfx if !note => pick(&set.sfx_font),
-        _ if scale > 1.0 => pick(&set.shout_font),
+        _ if shout => pick(&set.shout_font),
         RegionKind::FreeText | RegionKind::Sfx => pick(&set.box_font),
         RegionKind::BubbleText => None,
     };
     chosen.unwrap_or(&set.font)
 }
 
-/// For each region, how its original lettering compares with the page's
-/// usual dialogue: above 1 for a shout, below 1 for an aside.
-fn loudness(regions: &[Region], mask: Option<&GrayImage>) -> Vec<f32> {
-    let sizes: Vec<Option<f32>> =
-        regions.iter().map(|r| letter_size(&r.source_text, ink_box(mask, &r.bbox))).collect();
+fn letter_sizes(regions: &[Region], mask: Option<&GrayImage>) -> Vec<Option<f32>> {
+    regions.iter().map(|r| letter_size(&r.source_text, ink_box(mask, &r.bbox))).collect()
+}
+
+/// The page's usual dialogue size: the median over speech bubbles.
+fn usual_size(regions: &[Region], sizes: &[Option<f32>]) -> Option<f32> {
     let mut usual: Vec<f32> = regions
         .iter()
-        .zip(&sizes)
+        .zip(sizes)
         .filter(|(r, _)| r.kind == RegionKind::BubbleText && r.source_text.chars().count() >= 4)
         .filter_map(|(_, s)| *s)
         .collect();
     if usual.len() < 2 {
-        return vec![1.0; regions.len()];
+        return None;
     }
     usual.sort_by(f32::total_cmp);
-    let usual = usual[usual.len() / 2];
+    Some(usual[usual.len() / 2])
+}
+
+/// Larger lettering stays larger, but only an exclamation, or lettering
+/// nearly twice the usual size, is a shout. A greeting in a big bubble is not.
+pub fn is_shout(text: &str, scale: f32) -> bool {
+    scale >= LOUD && (text.contains(['！', '!']) || scale >= 1.9)
+}
+
+/// For each region, how its original lettering compares with the page's
+/// usual dialogue: above 1 for a shout, below 1 for an aside.
+fn loudness(regions: &[Region], mask: Option<&GrayImage>) -> Vec<f32> {
+    let sizes = letter_sizes(regions, mask);
+    let Some(usual) = usual_size(regions, &sizes) else {
+        return vec![1.0; regions.len()];
+    };
     regions
         .iter()
         .zip(sizes)
@@ -362,7 +491,7 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
         };
         let loose = if sfx { None } else { bubble_area(&img, &regions, i, 0.35) };
         let scale = if r.style.size_pt.is_some() { 1.0 } else { loud[i] };
-        let font = role_font(set, r.kind, note, scale);
+        let font = role_font(set, r.kind, note, is_shout(&r.source_text, scale));
         let mut style = Style {
             font: r.style.font.clone().unwrap_or_else(|| font.to_string()),
             bold: r.style.bold.unwrap_or(set.bold),
@@ -580,6 +709,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn marks_are_erased_whole_or_not_at_all() {
+        let mut full = GrayImage::new(100, 40);
+        // One mark mostly inside the box [10, 10, 50, 30), one mostly outside.
+        for (x0, x1) in [(40, 56), (56, 90)] {
+            for x in x0..x1 {
+                for y in 15..25 {
+                    full.put_pixel(x, y, Luma([255]));
+                }
+            }
+            for y in 15..25 {
+                full.put_pixel(x1 - 1, y, Luma([0]));
+            }
+        }
+        let mut out = GrayImage::new(100, 40);
+        take_marks(&full, &mut out, [10, 10, 50, 30]);
+        assert_eq!(out.get_pixel(52, 20)[0], 255, "the first mark is taken past the box edge");
+        assert_eq!(out.get_pixel(60, 20)[0], 0, "the second is left alone");
+    }
+
+    #[test]
+    fn only_exclamations_or_huge_lettering_are_shouts() {
+        assert!(is_shout("性感マッサージなんて…！！", 1.9));
+        assert!(is_shout("ドーン", 2.0));
+        assert!(!is_shout("お待たせいたしました", 1.68));
+        assert!(!is_shout("やめて！", 1.2));
+    }
+
+    #[test]
+    fn columns_of_one_block_are_joined() {
+        let free = |b| Region::new(RegionKind::FreeText, b);
+        let talk = |b, home| Region { bubble: Some(home), ..Region::new(RegionKind::BubbleText, b) };
+        let v = join_columns(vec![
+            // Two columns of a thought, 30 apart (page 2 of the test book).
+            free([814, 2868, 315, 633]),
+            free([464, 2870, 320, 562]),
+            // Two pieces in one bubble, 97 apart.
+            talk([3418, 3698, 271, 462], [3000, 3600, 760, 700]),
+            talk([3044, 3729, 277, 432], [3000, 3600, 760, 700]),
+            // Neighbouring bubbles stay apart.
+            talk([100, 100, 100, 300], [80, 80, 140, 340]),
+            talk([230, 100, 100, 300], [220, 80, 140, 340]),
+            // A column far below the first pair, and a horizontal caption.
+            free([855, 4827, 311, 601]),
+            free([2549, 4982, 1226, 316]),
+        ]);
+        let boxes: Vec<[i32; 4]> = v.iter().map(|r| r.bbox).collect();
+        assert_eq!(boxes[0], [464, 2868, 665, 633]);
+        assert_eq!(boxes[1], [3044, 3698, 645, 463]);
+        assert_eq!(v.len(), 6, "{boxes:?}");
+    }
+
+    #[test]
+    fn long_lines_are_read_in_pieces_cut_between_letters() {
+        // Ten dark letters 20 wide with gaps of 10, on a line 30 high.
+        let img = RgbImage::from_fn(300, 30, |x, _| if x % 30 < 20 { Rgb([0; 3]) } else { Rgb([255; 3]) });
+        let p = line_pieces(&img);
+        assert!(p.len() >= 3, "{p:?}");
+        assert_eq!((p[0].0, p[p.len() - 1].1), (0, 300));
+        for (_, end) in &p[..p.len() - 1] {
+            assert!(end % 30 >= 20, "cut through a letter at {end}");
+        }
+        assert!(p.iter().all(|(a, b)| b - a <= 30 * 4));
+        assert_eq!(line_pieces(&RgbImage::new(100, 30)), vec![(0, 100)]);
+    }
+
+    #[test]
     fn each_kind_of_text_gets_its_font() {
         let mut set = crate::profile::Typeset {
             font: "Talk".into(),
@@ -588,7 +783,7 @@ mod tests {
             box_font: "Box".into(),
             ..Default::default()
         };
-        let f = |set: &crate::profile::Typeset, k, note, scale| role_font(set, k, note, scale).to_string();
+        let f = |set: &crate::profile::Typeset, k, note, scale: f32| role_font(set, k, note, scale > 1.0).to_string();
         assert_eq!(f(&set, RegionKind::BubbleText, false, 1.0), "Talk");
         assert_eq!(f(&set, RegionKind::BubbleText, false, 1.5), "Loud");
         assert_eq!(f(&set, RegionKind::FreeText, false, 1.0), "Box");

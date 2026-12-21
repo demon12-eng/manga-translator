@@ -58,6 +58,10 @@ const MIGRATIONS: &[&str] = &[
       id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES page(id) ON DELETE CASCADE,
       label TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
     "#,
+    // 3: the printed width of pages that came from a PDF, kept on export.
+    r#"
+    ALTER TABLE page ADD COLUMN width_pt REAL;
+    "#,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -125,6 +129,8 @@ pub struct Page {
     /// Pages with the same number were cut from one long strip.
     pub strip: Option<i64>,
     pub mask_edited: bool,
+    /// Printed width in points, for pages imported from a PDF.
+    pub width_pt: Option<f32>,
 }
 
 /// Per-region overrides; `None` follows the profile.
@@ -417,10 +423,15 @@ impl Project {
         Ok(c.last_insert_rowid())
     }
 
+    pub fn set_width_pt(&self, page_id: i64, pt: f32) -> Result<()> {
+        self.db().execute("UPDATE page SET width_pt = ? WHERE id = ?", params![pt, page_id])?;
+        Ok(())
+    }
+
     pub fn pages(&self) -> Result<Vec<Page>> {
         let c = self.db();
         let mut s = c.prepare_cached(
-            "SELECT id, seq, source_path, width, height, sha256, prepared_path, strip, mask_edited FROM page ORDER BY seq",
+            "SELECT id, seq, source_path, width, height, sha256, prepared_path, strip, mask_edited, width_pt FROM page ORDER BY seq",
         )?;
         let v = s
             .query_map([], |r| {
@@ -434,6 +445,7 @@ impl Project {
                     prepared_path: r.get(6)?,
                     strip: r.get(7)?,
                     mask_edited: r.get(8)?,
+                    width_pt: r.get(9)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -621,6 +633,7 @@ impl Project {
                     prepared_path: None,
                     strip: None,
                     mask_edited: false,
+                    width_pt: None,
                 })
             })?
         };

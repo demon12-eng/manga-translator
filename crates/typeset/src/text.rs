@@ -131,9 +131,12 @@ fn syllables(toks: Vec<Token>, lang: &str) -> Vec<Token> {
             out.push(t);
             continue;
         };
-        let letters = p.text.chars().take_while(|c| c.is_alphabetic()).count();
-        let cut = p.text.char_indices().nth(letters).map_or(p.text.len(), |(i, _)| i);
-        let (word, tail) = p.text.split_at(cut);
+        // Leading marks ("…", quotes) stay with the first part.
+        let lead = p.text.char_indices().find(|(_, c)| c.is_alphanumeric()).map_or(p.text.len(), |(i, _)| i);
+        let (head, rest) = p.text.split_at(lead);
+        let letters = rest.chars().take_while(|c| c.is_alphabetic()).count();
+        let cut = rest.char_indices().nth(letters).map_or(rest.len(), |(i, _)| i);
+        let (word, tail) = rest.split_at(cut);
         let mut caps = word.chars().filter(|c| c.is_uppercase());
         let name = word.chars().next().is_some_and(char::is_uppercase) && (!starts || caps.nth(1).is_some());
         // Capitals of a few letters (German sharp s) change the length.
@@ -150,7 +153,12 @@ fn syllables(toks: Vec<Token>, lang: &str) -> Vec<Token> {
         let strong = p.strong;
         for (k, part) in parts.iter().enumerate() {
             let last = k + 1 == parts.len();
-            let text = if last { format!("{part}{tail}") } else { part.to_string() };
+            let text = match (k, last) {
+                (0, true) => format!("{head}{part}{tail}"),
+                (0, false) => format!("{head}{part}"),
+                (_, true) => format!("{part}{tail}"),
+                _ => part.to_string(),
+            };
             out.push(Token {
                 pieces: vec![Piece { text, strong }],
                 space: k == 0 && t.space,
@@ -237,6 +245,14 @@ mod tests {
         assert!(f.iter().any(|(s, h)| s == "YAMAMOTO," && !h), "{f:?}");
         assert!(f.iter().any(|(s, h)| s == "ISN'T" && !h), "{f:?}");
         assert_eq!(flat("Dedicated", "ja"), ["Dedicated"]);
+    }
+
+    #[test]
+    fn a_word_after_an_ellipsis_can_still_split() {
+        let t = flat("…Delicious.", "en");
+        assert!(t.len() >= 2, "{t:?}");
+        assert!(t[0].starts_with("..."));
+        assert!(t.last().unwrap().ends_with('.'));
     }
 
     #[test]

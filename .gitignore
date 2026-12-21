@@ -17,3 +17,6 @@ keys.plaintext.json
 # Local API credentials, never committed
 /mangadex/
 secret.txt
+
+# Local test pages and results, never committed
+/test/

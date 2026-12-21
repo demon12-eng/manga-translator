@@ -17,7 +17,7 @@ using your own API key.
 | Import | JPG, PNG, WebP, AVIF, PDF, CBZ/ZIP, CBR or a folder. Optional denoise, descreen, upscale and webtoon slicing. | This computer |
 | Detect | Finds speech bubbles, text in bubbles and free text, plus a pixel mask of the lettering. Panels are found to set the reading order. | ONNX Runtime (GPU or CPU) |
 | OCR | Reads Japanese, vertical or horizontal, with manga-ocr. Short kana-only free text is tagged as a sound effect. | ONNX Runtime |
-| Translate | One request per page with the glossary, character sheet and the previous page as context. | Bundled llama.cpp server, or your own Ollama / LM Studio / OpenAI-compatible server, Anthropic or Gemini |
+| Translate | One request per page with the glossary, character sheet and the previous page as context. | Bundled llama.cpp server with a listed model or your own GGUF file, or your own Ollama / LM Studio / OpenAI-compatible server, Anthropic or Gemini |
 | Inpaint | Flat fill on plain bubbles, LaMa where text sits on art or screentone. | ONNX Runtime |
 | Typeset | Fits the text to the bubble's real outline, with line breaks where a reader pauses, shouts lettered large where the original is, and vertical text for Japanese or Chinese. See [docs/LETTERING.md](docs/LETTERING.md). | This computer |
 

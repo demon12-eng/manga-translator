@@ -30,11 +30,14 @@ use crate::{
     util::{now, sha256},
 };
 
-/// Raise when a stage's code changes enough that old results should be redone.
-/// Raised when a stage's code changes what it produces, so old results go stale.
-/// Typeset 2: line breaks follow the guide in docs/LETTERING.md, sizes follow
-/// the original lettering.
-const VERSIONS: [u32; 5] = [1, 1, 1, 1, 2];
+/// Raised when a stage's code changes what it produces, so old results go
+/// stale. Order: detect, OCR, translate, inpaint, typeset.
+/// - Detect 2: columns of one block of text are joined.
+/// - OCR 2: long lines are read in pieces; kana lettered like dialogue is speech.
+/// - Inpaint 2: marks are erased whole or not at all.
+/// - Typeset 2: line breaks follow docs/LETTERING.md, sizes follow the original.
+/// - Typeset 3: only exclamations or huge lettering get the shout font.
+const VERSIONS: [u32; 5] = [2, 2, 1, 2, 3];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

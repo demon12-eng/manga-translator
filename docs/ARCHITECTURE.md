@@ -65,15 +65,21 @@ inputs.
 
 - **Detect**: RT-DETR boxes (bubble, text in bubble, free text) and the
   comic-text-detector mask. Text is assigned to the smallest bubble that holds
-  it; a bubble with masked lettering but no text box gets one. Panels come from
+  it; a bubble with masked lettering but no text box gets one. Boxes in the
+  same bubble, and side-by-side vertical columns outside bubbles, are joined
+  into one region. Panels come from
   a recursive cut along page gutters; regions are read panel by panel.
-- **OCR**: manga-ocr on each region with a small margin. The decoder runs on
-  the CPU (it is called once per character with growing input).
+- **OCR**: manga-ocr on each region with a small margin; a line more than four
+  times as wide as it is high is read in pieces cut between letters. The
+  decoder runs on the CPU (it is called once per character with growing
+  input). Short kana outside bubbles is a sound effect unless it is lettered
+  at the page's dialogue size.
 - **Translate**: see `crates/core/src/translation.rs` and
   `crates/backends/src/translate.rs`. Three prompt styles: JSON keyed by region
   for general models, Hy-MT2's structured prompt, and PLaMo's line-by-line chat.
   Missing lines are retried once, then one at a time.
-- **Inpaint**: the mask is limited to erased regions and dilated. If the
+- **Inpaint**: the mask takes the marks lying mostly inside erased regions,
+  each mark whole, and is dilated. If the
   background around a region is one flat colour, strokes the mask missed are
   added (only ink reachable from the lettering, so screentone outside the
   bubble stays) and the area is filled flat. Otherwise LaMa runs on a window

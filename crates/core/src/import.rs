@@ -51,6 +51,8 @@ struct Importer<'a> {
     total: u64,
     cancel: &'a CancellationToken,
     on: &'a mut dyn FnMut(usize),
+    /// Printed width of the PDF page being added.
+    width_pt: Option<f32>,
 }
 
 /// Adds every page found in `inputs`, in natural order within each input.
@@ -63,7 +65,7 @@ pub fn import(
     on: &mut dyn FnMut(usize),
 ) -> Result<Report> {
     let settings = project.profile()?.import;
-    let mut i = Importer { project, settings, report: Report::default(), total: 0, cancel, on };
+    let mut i = Importer { project, settings, report: Report::default(), total: 0, cancel, on, width_pt: None };
     for p in inputs {
         ensure!(p.exists(), "{} does not exist", p.display());
         match ext(&p.to_string_lossy()).as_str() {
@@ -185,7 +187,10 @@ impl Importer<'_> {
             let rgb = DynamicImage::ImageRgba8(rgba).into_rgb8();
             let mut b = std::io::Cursor::new(Vec::new());
             rgb.write_to(&mut b, image::ImageFormat::Png)?;
-            self.page(&format!("page {}.png", i + 1), &b.into_inner())?;
+            self.width_pt = Some(page.width().value);
+            let added = self.page(&format!("page {}.png", i + 1), &b.into_inner());
+            self.width_pt = None;
+            added?;
         }
         Ok(())
     }
@@ -237,7 +242,10 @@ impl Importer<'_> {
             _ => vec![(0, done.height())],
         };
         if slices.len() == 1 && !changed {
-            self.project.add_page(&source, None, (w, h), &util::sha256(bytes), None)?;
+            let id = self.project.add_page(&source, None, (w, h), &util::sha256(bytes), None)?;
+            if let Some(pt) = self.width_pt {
+                self.project.set_width_pt(id, pt)?;
+            }
             self.report.pages += 1;
         } else {
             let strip = (slices.len() > 1).then_some(seq);
@@ -248,7 +256,10 @@ impl Importer<'_> {
                 let size = part.dimensions();
                 util::save_png(&path, &DynamicImage::ImageRgb8(part))?;
                 let sha = util::sha256(&std::fs::read(&path)?);
-                self.project.add_page(&source, Some(&rel), size, &sha, strip)?;
+                let id = self.project.add_page(&source, Some(&rel), size, &sha, strip)?;
+                if let Some(pt) = self.width_pt {
+                    self.project.set_width_pt(id, pt)?;
+                }
                 self.report.pages += 1;
                 seq += 1;
             }

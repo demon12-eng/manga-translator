@@ -94,7 +94,7 @@ pub fn export(p: &Project, format: Format, dest: &Path, on: &mut dyn FnMut(usize
             let mut pdf = Pdf::new();
             for (i, g) in groups.iter().enumerate() {
                 let img = load(p, g, &mut originals)?;
-                pdf.page(img.width(), img.height(), &util::jpeg(&img, 92)?);
+                pdf.page(img.width(), img.height(), g[0].width_pt, &util::jpeg(&img, 92)?);
                 on(i + 1);
             }
             util::write_atomic(dest, &pdf.finish())?;
@@ -150,6 +150,8 @@ fn script_text(p: &Project, pages: &[Page]) -> Result<String> {
     Ok(s)
 }
 
+const B5_WIDTH_PT: f32 = 182.0 / 25.4 * 72.0;
+
 /// A PDF with one JPEG per page, which is all a comic needs.
 struct Pdf {
     out: Vec<u8>,
@@ -176,9 +178,12 @@ impl Pdf {
         id
     }
 
-    fn page(&mut self, w: u32, h: u32, jpeg: &[u8]) {
-        // 150 pixels per inch, within the format's 200-inch limit.
-        let k = (72.0 / 150.0f32).min(14_000.0 / w.max(h) as f32);
+    /// `width_pt`: the source PDF's page width; pages from pictures are set
+    /// B5 wide (182 mm), a common manga size.
+    fn page(&mut self, w: u32, h: u32, width_pt: Option<f32>, jpeg: &[u8]) {
+        let width_pt = width_pt.filter(|p| *p > 0.0).unwrap_or(B5_WIDTH_PT);
+        // Within the format's 200-inch limit, which long strips can reach.
+        let k = (width_pt / w as f32).min(14_000.0 / w.max(h) as f32);
         let (pw, ph) = (w as f32 * k, h as f32 * k);
         let img = self.object(
             &format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>", jpeg.len()),
@@ -234,6 +239,8 @@ mod tests {
         let a = util::load_rgb(&out.join("0001.png")).unwrap();
         assert_eq!(a.dimensions(), (60, 120));
         assert_eq!((a.get_pixel(5, 49)[0], a.get_pixel(5, 50)[0]), (0, 50));
+        let last = p.pages().unwrap()[2].id;
+        p.set_width_pt(last, 400.0).unwrap();
         for (f, n) in [(Format::Pdf, "a.pdf"), (Format::Cbz, "a.cbz"), (Format::Json, "a.json"), (Format::Webp, "w")] {
             export(&p, f, &d.path().join(n), &mut |_| {}).unwrap();
         }
@@ -241,6 +248,9 @@ mod tests {
         let b = std::fs::read(d.path().join("a.pdf")).unwrap();
         let s = String::from_utf8_lossy(&b);
         assert!(s.contains("/Count 2"));
+        // Picture pages are B5 wide; PDF pages keep their printed width.
+        assert!(s.contains("/MediaBox [0 0 515.91 1031.81]"), "{s}");
+        assert!(s.contains("/MediaBox [0 0 400.00 266.67]"));
         let table = b.windows(5).rposition(|w| w == b"xref\n").unwrap(); // also matches "startxref\n"
         let table = b[..table].windows(5).rposition(|w| w == b"xref\n").unwrap_or(table);
         let text = String::from_utf8_lossy(&b[table..]).into_owned();

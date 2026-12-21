@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### 2026-12-20: fixes from a first real book, own model files
+
+- Columns of one block of text, boxed separately by the detector, are joined
+  before reading: lettered apart, the English read in the wrong order and was
+  translated in pieces.
+- Long horizontal lines are read in pieces; squeezed into the reader's square
+  input they came out as nonsense.
+- Short kana lettered at dialogue size is speech, not a sound effect.
+- Only an exclamation, or lettering nearly twice the usual size, gets the shout
+  font; larger lettering alone keeps its size but not the font.
+- A word after an ellipsis or quote can be split at a syllable again.
+- Erasing takes each mark whole or leaves it: a neighbouring note that pokes
+  into a text box is no longer half erased.
+- PDF export keeps the source PDF's page size; pages from pictures are B5
+  wide. They used to be about 27 inches wide.
+- Settings can use your own GGUF file with the bundled server, and choose the
+  prompt format for models the app does not know.
+- Detect, OCR, inpaint and typeset results from earlier versions are redone.
+
 ### 2026-12-20: box font
 
 - New profile setting `box_font` for text outside speech bubbles: narration
