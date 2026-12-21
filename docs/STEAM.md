@@ -51,11 +51,11 @@ Supporter Pack.
 
 ## Still to do (account owner)
 
-1. **Library logo position:** Graphical Assets → Library → *Open Placement
-   Tool* opens a pop-up; pick bottom-left and save.
-2. **Supporter Pack price and release date:** register with Preferred
-   Networks (above), then Package 2039219 → *Propose Pricing*; set the
-   planned release date for both the app and the pack.
+1. ~~Library logo position~~ (done).
+2. **Release date:** set the planned release date for both the app and the
+   pack. (The pack's price is set: US$2.99, exchange-rate conversion only, so
+   every currency is the plain equivalent of $2.99, with $2.99 in the regional
+   US-dollar groups. Registration with Preferred Networks is under way.)
 3. **Making it free:** Steam only makes an app free when the app is created
    that way, or through a support request ("Switching a game from Paid to
    Free" in the Free To Play docs). Ask Valve to switch app 4994900 to Free to
