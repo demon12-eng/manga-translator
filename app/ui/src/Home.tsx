@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
+import icon from "./icon.png";
 import {
   api,
   message,
@@ -139,6 +140,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   return (
     <>
       <div className="topbar">
+        <img src={icon} alt="" width={26} height={26} style={{ borderRadius: 6 }} />
         <span className="brand">Manga Translator</span>
         <span className="grow" />
         <button onClick={onSettings}>Settings</button>

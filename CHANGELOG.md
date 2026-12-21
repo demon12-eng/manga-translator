@@ -5,6 +5,19 @@
 First release: Windows (portable zip and installer), Linux (AppImage, .deb)
 and macOS (Apple Silicon .dmg, not signed by an Apple developer account).
 
+### 2026-12-21: icon, Microsoft Store package, macOS fix
+
+- **New icon**: a soft, cat-eared girl in lavender and pink, in every size
+  (app, installer, zip, Linux and macOS packages, Store tiles), and beside the
+  name on the home screen.
+- **Microsoft Store package (MSIX)**: `scripts\msix.ps1`. The translation
+  engine (llama-server) and the PDF reader (PDFium) come inside the package
+  instead of being downloaded; the app uses them and won't delete them.
+- **macOS**: the app failed to link (`___isPlatformVersionAtLeast`); it now
+  links clang's runtime library, and needs macOS 13.4 or newer, as the
+  bundled ONNX Runtime does.
+- `mtl models list --json` prints one JSON object per model.
+
 ### 2026-12-21: page choice and slanted gutters
 
 - **Pick several pages**: `Ctrl`+click adds or removes a page, `Shift`+click

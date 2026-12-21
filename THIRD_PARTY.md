@@ -29,7 +29,9 @@
 ## Downloaded on request
 
 The model manager and `mtl models download` show each licence before
-downloading. Nothing below is shipped with the app.
+downloading. Nothing below is shipped with the app, except that the
+Microsoft Store package carries llama.cpp server and PDFium (their licences
+are in its `licenses` and `runtimes` folders).
 
 | Download | Licence |
 | --- | --- |
@@ -40,5 +42,5 @@ downloading. Nothing below is shipped with the app.
 | LaMa for manga (ogkalu) | Apache-2.0 |
 | PLaMo 3 Translate 2B / 8B (Preferred Networks) | **PLaMo Community License**: free for personal and other non-commercial use; commercial use has extra terms |
 | Hy-MT2 1.8B / 7B / 30B-A3B (Tencent) | Apache-2.0 |
-| llama.cpp server b13550 | MIT |
-| PDFium build 8218 (bblanchon/pdfium-binaries) | BSD-3-Clause and others (Chromium) |
+| llama.cpp server b13550 (inside the MSIX package; downloaded by the other editions) | MIT |
+| PDFium build 8218 (bblanchon/pdfium-binaries; inside the MSIX package, downloaded by the other editions) | BSD-3-Clause and others (Chromium) |

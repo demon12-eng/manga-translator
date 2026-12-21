@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fde7f2"/>
+      <stop offset="1" stop-color="#e5dcfb"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c3a9f0"/>
+      <stop offset="1" stop-color="#a98ce4"/>
+    </linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a3a86"/>
+      <stop offset="0.55" stop-color="#7c5fd1"/>
+      <stop offset="1" stop-color="#c7a8f5"/>
+    </linearGradient>
+    <radialGradient id="blush" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff9ec4" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#ff9ec4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- soft tile -->
+  <rect x="24" y="24" width="976" height="976" rx="220" fill="url(#bg)"/>
+
+  <!-- ears -->
+  <path d="M232 470 C210 330 225 210 262 150 C300 170 400 250 450 330 Z" fill="url(#hair)"/>
+  <path d="M792 470 C814 330 799 210 762 150 C724 170 624 250 574 330 Z" fill="url(#hair)"/>
+  <path d="M268 410 C258 320 268 245 285 210 C318 235 370 285 398 335 Z" fill="#f8b9d2"/>
+  <path d="M756 410 C766 320 756 245 739 210 C706 235 654 285 626 335 Z" fill="#f8b9d2"/>
+
+  <!-- back hair -->
+  <path d="M512 290 C300 290 180 430 180 610 C180 720 205 820 250 890 L330 880 C300 800 300 700 330 640 L694 640 C724 700 724 800 694 880 L774 890 C819 820 844 720 844 610 C844 430 724 290 512 290 Z" fill="url(#hair)"/>
+
+  <!-- face -->
+  <path d="M290 560 C290 720 380 850 512 850 C644 850 734 720 734 560 C734 470 640 420 512 420 C384 420 290 470 290 560 Z" fill="#fff0e6"/>
+
+  <!-- bangs -->
+  <path d="M262 590 C245 420 360 318 512 318 C664 318 779 420 762 590
+           Q 735 520 708 470 Q 700 530 672 572
+           Q 660 500 630 455 Q 625 520 590 560
+           Q 575 490 548 445 Q 540 490 512 522
+           Q 484 490 476 445 Q 449 490 434 560
+           Q 399 520 394 455 Q 364 500 352 572
+           Q 324 530 316 470 Q 289 520 262 590 Z" fill="url(#hair)"/>
+  <!-- hair shine -->
+  <path d="M380 375 C420 350 470 340 520 342 C480 352 430 368 395 392 Z" fill="#ffffff" opacity="0.55"/>
+
+  <!-- side locks -->
+  <path d="M290 560 C275 650 285 760 330 840 C300 840 270 820 255 790 C250 700 255 620 290 560 Z" fill="#a98ce4"/>
+  <path d="M734 560 C749 650 739 760 694 840 C724 840 754 820 769 790 C774 700 769 620 734 560 Z" fill="#a98ce4"/>
+
+  <!-- eyes -->
+  <g>
+    <ellipse cx="410" cy="638" rx="58" ry="74" fill="url(#iris)"/>
+    <ellipse cx="614" cy="638" rx="58" ry="74" fill="url(#iris)"/>
+    <ellipse cx="410" cy="652" rx="26" ry="34" fill="#2f2457" opacity="0.55"/>
+    <ellipse cx="614" cy="652" rx="26" ry="34" fill="#2f2457" opacity="0.55"/>
+    <circle cx="388" cy="610" r="22" fill="#ffffff"/>
+    <circle cx="592" cy="610" r="22" fill="#ffffff"/>
+    <circle cx="432" cy="676" r="10" fill="#ffffff" opacity="0.9"/>
+    <circle cx="636" cy="676" r="10" fill="#ffffff" opacity="0.9"/>
+    <!-- lashes -->
+    <path d="M342 600 C360 556 456 552 480 596" fill="none" stroke="#3b2d63" stroke-width="18" stroke-linecap="round"/>
+    <path d="M544 596 C568 552 664 556 682 600" fill="none" stroke="#3b2d63" stroke-width="18" stroke-linecap="round"/>
+    <path d="M346 598 L326 584" stroke="#3b2d63" stroke-width="12" stroke-linecap="round"/>
+    <path d="M678 598 L698 584" stroke="#3b2d63" stroke-width="12" stroke-linecap="round"/>
+  </g>
+
+  <!-- blush -->
+  <ellipse cx="350" cy="740" rx="62" ry="34" fill="url(#blush)"/>
+  <ellipse cx="674" cy="740" rx="62" ry="34" fill="url(#blush)"/>
+
+  <!-- nose and cat mouth -->
+  <path d="M504 716 L520 716 L512 726 Z" fill="#f29bb8"/>
+  <path d="M482 748 C490 764 506 764 512 744 C518 764 534 764 542 748" fill="none" stroke="#8a4a6a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- whiskers -->
+  <g stroke="#d7a3bd" stroke-width="7" stroke-linecap="round" opacity="0.8">
+    <path d="M300 700 L248 690"/><path d="M302 724 L250 728"/>
+    <path d="M724 700 L776 690"/><path d="M722 724 L774 728"/>
+  </g>
+</svg>

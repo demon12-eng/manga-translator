@@ -109,11 +109,16 @@ GitHub Actions runs the same script: start **Release** from the Actions tab
 to get both files as downloads, or push a tag such as `v0.1.0` to also get a
 draft release. **CI** runs the tests and builds on every push.
 
+### Microsoft Store (MSIX)
+
+`scripts\msix.ps1` builds an MSIX package for the Microsoft Store, with the
+translation engine and the PDF reader inside it. See [docs/MSIX.md](docs/MSIX.md).
+
 ### Linux and macOS
 
 The **Release** workflow also builds an AppImage and a `.deb` for Linux (x86-64; Ubuntu 24.04, Debian 13,
 Fedora 40 or newer, since the bundled ONNX Runtime needs glibc 2.38) and a
-`.dmg` for macOS (Apple Silicon, macOS 12 or newer).
+`.dmg` for macOS (Apple Silicon, macOS 13.4 or newer, which the bundled ONNX Runtime needs).
 
 - Building on Linux needs the WebKitGTK development packages:
   `sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`.

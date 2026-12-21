@@ -1,0 +1,7 @@
+{
+  "_comment": "Package identity. Replace with the values Partner Center shows under Product management > Product identity before a Store build. These defaults only make a test package.",
+  "name": "MangaTranslator.Test",
+  "publisher": "CN=Manga Translator Test",
+  "publisherDisplayName": "Manga Translator (test build)",
+  "displayName": "Manga Translator"
+}

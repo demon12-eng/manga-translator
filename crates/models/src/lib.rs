@@ -99,6 +99,9 @@ pub fn home_dir() -> PathBuf {
 
 pub struct Store {
     root: PathBuf,
+    /// Runtimes shipped inside the app (`runtimes/<id>` next to the exe), as
+    /// in the Microsoft Store package, which may not download programs.
+    bundled: Option<PathBuf>,
     entries: Vec<Entry>,
 }
 
@@ -112,7 +115,30 @@ impl Store {
         let r: RegistryFile = toml::from_str(REGISTRY).context("registry/models.toml")?;
         let here = platform();
         let entries = r.model.into_iter().filter(|e| e.platform.is_empty() || e.platform == here).collect();
-        Ok(Self { root, entries })
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|e| Some(e.parent()?.join("runtimes")))
+            .filter(|d| d.is_dir());
+        Ok(Self { root, bundled, entries })
+    }
+
+    /// Uses `dir` as the folder of bundled runtimes.
+    pub fn with_bundled(mut self, dir: Option<PathBuf>) -> Self {
+        self.bundled = dir;
+        self
+    }
+
+    /// The bundled copy of a runtime, if the app carries one for this
+    /// registry entry (its file list must match, as for a download).
+    fn bundled_dir(&self, id: &str) -> Option<PathBuf> {
+        let e = self.entries.iter().find(|e| e.id == id && e.stage == Kind::Runtime)?;
+        let d = self.bundled.as_ref()?.join(id);
+        std::fs::read_to_string(d.join(MARKER)).is_ok_and(|t| t == Self::marker_text(e)).then_some(d)
+    }
+
+    /// Whether this runtime came with the app (it cannot be deleted or replaced).
+    pub fn is_bundled(&self, id: &str) -> bool {
+        self.bundled_dir(id).is_some()
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -124,7 +150,7 @@ impl Store {
     }
 
     pub fn dir(&self, id: &str) -> PathBuf {
-        self.root.join(id)
+        self.bundled_dir(id).unwrap_or_else(|| self.root.join(id))
     }
 
     fn marker_text(e: &Entry) -> String {
@@ -185,6 +211,7 @@ impl Store {
 
     pub fn delete(&self, id: &str) -> Result<()> {
         self.entry(id)?;
+        ensure!(!self.is_bundled(id), "{id} comes with the app and cannot be deleted.");
         let d = self.dir(id);
         if d.exists() {
             std::fs::remove_dir_all(d)?;
@@ -229,6 +256,9 @@ impl Store {
         mut on: impl FnMut(Progress) + Send,
     ) -> Result<()> {
         let e = self.entry(id)?;
+        if self.is_bundled(id) {
+            return Ok(()); // It came with the app.
+        }
         let dir = self.dir(id);
         std::fs::create_dir_all(&dir)?;
         let gate = NetGate::for_download();
@@ -439,5 +469,30 @@ mod tests {
         assert!(!s.is_installed(id));
         assert!(s.model_file(id, "onnx").is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bundled_runtimes_are_used_and_kept() {
+        let tmp = std::env::temp_dir().join(format!("mt-bundled-{}", std::process::id()));
+        let (root, app) = (tmp.join("home"), tmp.join("runtimes"));
+        let s = Store::new(root.clone()).unwrap().with_bundled(Some(app.clone()));
+        let id = s.runtime("llama-server").unwrap().id.clone();
+        assert!(!s.is_installed(&id));
+        // A folder whose file list does not match this registry is ignored.
+        std::fs::create_dir_all(app.join(&id)).unwrap();
+        std::fs::write(app.join(&id).join(MARKER), "other\n").unwrap();
+        assert!(!s.is_bundled(&id) && !s.is_installed(&id));
+        let e = s.entry(&id).unwrap();
+        std::fs::write(app.join(&id).join(MARKER), Store::marker_text(e)).unwrap();
+        std::fs::write(app.join(&id).join(".files"), "").unwrap();
+        std::fs::create_dir_all(app.join(&id).join("bin")).unwrap();
+        std::fs::write(app.join(&id).join("bin").join("llama-server.exe"), b"x").unwrap();
+        assert!(s.is_bundled(&id) && s.is_installed(&id));
+        assert_eq!(s.runtime_file(&id, "llama-server.exe").unwrap(), app.join(&id).join("bin").join("llama-server.exe"));
+        assert!(s.delete(&id).is_err());
+        s.verify(&id).unwrap();
+        // Models still go to the user's folder.
+        assert_eq!(s.dir("lama-manga"), root.join("lama-manga"));
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 }

@@ -1,0 +1,131 @@
+# Microsoft Store (MSIX)
+
+The Store edition is the same app in an MSIX package. The Store signs it, so
+Windows trusts it without a certificate of ours, and it installs and updates
+through the Store.
+
+## How it differs from the zip and installer
+
+- **llama-server and PDFium are inside the package** (`runtimes\` next to the
+  exe), not downloaded later. Store policy 10.2.2 forbids changing what an app
+  does through code it downloads; carrying the programs avoids the question.
+  The app uses a bundled runtime when its file list matches the registry
+  (`Store::bundled_dir` in `crates/models`), and refuses to delete it.
+  Models (ONNX, GGUF) are still downloaded on request: they are data, checked
+  by hash and structure as always.
+- `mtl.exe` (the command line) is not in the package; it stays in the zip.
+- Settings, models and projects live in `%USERPROFILE%\.manga-translator`, as
+  with the other editions, so they are shared with a zip copy on the same PC.
+  The window's own browser data goes to the package's private folder, and is
+  removed with the app.
+- Version: the Store reserves the fourth number and refuses 0 as the first, so
+  app version `a.b.c` is packaged as `(a+1).b.c.0`; 0.1.0 is `1.1.0.0`.
+
+## Building
+
+Needs what `scripts\release.ps1` needs, plus the Windows SDK (for
+`makeappx.exe` and `signtool.exe`).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\msix.ps1
+```
+
+The result is `release\Manga-Translator-<version>-x64.msix`. The script
+downloads llama-server and PDFium into a scratch folder through the registry
+(hash-checked, as in the app), copies them into the package, makes the tile
+pictures from `app\src-tauri\icons\icon.png`, and fills in
+`packaging\msix\AppxManifest.xml`. `makeappx` checks the manifest against its
+schema. Set `CARGO_TARGET_DIR` to build while a copy of the app is running.
+
+## Package identity
+
+`packaging\msix\identity.json` holds the identity. The values in the
+repository only make a test package. Before a Store build, copy these from
+Partner Center (*Apps and games* → the app → *Product management* →
+*Product identity*), exactly, case and spaces included:
+
+| identity.json | Partner Center |
+| --- | --- |
+| `name` | Package/Identity/Name |
+| `publisher` | Package/Identity/Publisher (starts with `CN=`) |
+| `publisherDisplayName` | Package/Properties/PublisherDisplayName |
+| `displayName` | The reserved app name |
+
+## Trying the package on your own PC
+
+**With Developer Mode on** (*Settings → System → For developers*), the
+package's folder can be installed as it is, with no signing or certificate:
+
+```powershell
+Add-AppxPackage -Register release\msix-layout\AppxManifest.xml
+```
+
+It then appears in Start as *Manga Translator* and runs from that folder.
+Remove it with:
+
+```powershell
+Get-AppxPackage MangaTranslator.Test | Remove-AppxPackage
+```
+
+**Without Developer Mode**, the `.msix` itself must be signed to install. `-TestSign` signs it with a self-signed
+certificate made for `publisher` and saves the certificate as
+`release\msix-test-certificate.cer`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\msix.ps1 -NoBuild -TestSign
+```
+
+Windows installs it only if it trusts that certificate. This changes a
+security setting, so do it yourself, as administrator, and remove the
+certificate afterwards:
+
+```powershell
+Import-Certificate -FilePath release\msix-test-certificate.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+```
+
+```powershell
+Add-AppxPackage release\Manga-Translator-0.1.0-x64.msix
+```
+
+To remove both afterwards: uninstall *Manga Translator* from Start, then
+delete the certificate from *Manage computer certificates* → *Trusted People*.
+
+## Submitting
+
+1. Put the Partner Center identity in `packaging\msix\identity.json` and build
+   without `-TestSign` (the Store signs).
+2. Optionally run the Windows App Certification Kit
+   (`appcert.exe` from the Windows SDK) on the installed test package; the
+   Store runs the same checks.
+3. In Partner Center, under *Packages*, upload the `.msix`.
+4. **Restricted capability:** the package declares `runFullTrust`, which every
+   packaged desktop app needs. Partner Center asks why; a suitable answer:
+   *"Manga Translator is a desktop (Win32) app packaged with the Desktop
+   Bridge. It needs full trust to read the comic and book files the user
+   chooses, write translated files where the user saves them, and start the
+   bundled translation engine (llama.cpp server) on this computer."*
+5. Store listing: description, screenshots (at least one, 1366 × 768 or
+   larger), category (Books & reference or Productivity), age rating
+   questionnaire, and a privacy policy URL. The app collects nothing; with a
+   cloud profile, page text goes to the provider the user chose, with their
+   own key. The privacy policy must say so.
+6. Pricing: free.
+
+## Tested
+
+On Windows 11 (2026-12-21), the folder installed with Developer Mode:
+
+- starts from Start as a packaged app (package `MangaTranslator.Test`,
+  version 1.1.0.0) and shows the home screen;
+- with an empty data folder, `models list` shows llama-server and PDFium as
+  installed and bundled, so nothing has to be downloaded to run them.
+
+The signed `.msix` itself has not been installed (that needs the test
+certificate trusted, which is the owner's step), and the Windows App
+Certification Kit has not been run.
+
+## Not done yet
+
+- Store identity: `identity.json` still holds the test values.
+- No Arm64 package.
+- No GitHub Actions job for the MSIX; it is built locally.

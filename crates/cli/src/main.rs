@@ -126,7 +126,11 @@ enum GlossaryCmd {
 
 #[derive(Subcommand)]
 enum ModelsCmd {
-    List,
+    List {
+        /// One JSON object per line: id, kind, size, installed, licence.
+        #[arg(long)]
+        json: bool,
+    },
     Download {
         #[arg(required = true)]
         ids: Vec<String>,
@@ -551,7 +555,16 @@ async fn download(engine: &Engine, ids: &[String], yes: bool, cancel: &Cancellat
 async fn models(engine: &Engine, cmd: ModelsCmd, cancel: &CancellationToken) -> Result<ExitCode> {
     let store = &engine.store;
     match cmd {
-        ModelsCmd::List => {
+        ModelsCmd::List { json: true } => {
+            for e in store.entries() {
+                let o = serde_json::json!({
+                    "id": e.id, "kind": kind(e.stage), "size": e.size(),
+                    "installed": store.is_installed(&e.id), "bundled": store.is_bundled(&e.id), "license": e.license,
+                });
+                println!("{o}");
+            }
+        }
+        ModelsCmd::List { json: false } => {
             for e in store.entries() {
                 let mark = if store.is_installed(&e.id) { "installed" } else { "" };
                 println!("{:<32} {:<10} {:>8}  {:<9}  {}", e.id, kind(e.stage), size(e.size()), mark, e.license);

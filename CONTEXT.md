@@ -144,8 +144,12 @@ for llama.cpp).
   and makes a draft release, which the owner publishes.
 - The app may later be offered free on Steam; nothing is done for that yet.
 - Microsoft Store: the owner has a Partner Center account and a reserved app
-  name. Plan: an MSIX package submitted there (the Store signs it), once the
-  branch is ready. Not started.
+  name. `scripts\msix.ps1` builds the MSIX (llama-server and PDFium bundled
+  inside it under `runtimes\`); see `docs/MSIX.md`. Waiting for the Partner
+  Center identity values, then the submission.
+- App icon: a cat-eared girl drawn as SVG (`assets/icon/icon.svg`). Every size
+  in `app/src-tauri/icons` is made from it with `npx tauri icon` (render the
+  SVG to a 1024 px PNG first); the MSIX tiles come from `icons/icon.png`.
 
 ## Conventions
 
