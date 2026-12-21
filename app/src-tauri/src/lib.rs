@@ -10,7 +10,8 @@ use base64::Engine as _;
 use mt_core::{
     export::{self, Format},
     import,
-    runner::Status,
+    novel::{self, Novel},
+    runner::{NovelEvent, NovelSummary, Status},
     Character, Engine, Event, Profile, ProfileStore, Project, Region, RunOptions, Stage, Term,
 };
 use mt_models::{home_dir, Kind};
@@ -34,6 +35,8 @@ fn chain(e: anyhow::Error) -> String {
 struct App {
     engine: Arc<Engine>,
     project: Mutex<Option<Arc<Project>>>,
+    /// The open novel; at most one of a comic or a novel is open.
+    novel: Mutex<Option<Arc<Novel>>>,
     /// The job that Cancel stops: a run, import, download or request.
     cancel: Mutex<Option<CancellationToken>>,
 }
@@ -41,6 +44,10 @@ struct App {
 impl App {
     fn project(&self) -> Res<Arc<Project>> {
         self.project.lock().unwrap().clone().ok_or_else(|| "No project is open.".into())
+    }
+
+    fn novel(&self) -> Option<Arc<Novel>> {
+        self.novel.lock().unwrap().clone()
     }
 
     fn start_job(&self) -> Res<CancellationToken> {
@@ -83,25 +90,29 @@ struct ProjectInfo {
     dir: String,
     name: String,
     profile: Profile,
+    /// "comic" or "novel".
+    kind: &'static str,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Recent {
     dir: String,
     name: String,
+    #[serde(default)]
+    kind: String,
 }
 
 fn recent_file(home: &Path) -> PathBuf {
     home.join("recent.json")
 }
 
-fn remember(home: &Path, p: &Project) {
+fn remember(home: &Path, dir: &Path, name: String, kind: &str) {
     let f = recent_file(home);
     let mut v: Vec<Recent> =
         std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    let dir = p.dir().to_string_lossy().into_owned();
+    let dir = dir.to_string_lossy().into_owned();
     v.retain(|r| r.dir != dir);
-    v.insert(0, Recent { dir, name: p.name() });
+    v.insert(0, Recent { dir, name, kind: kind.into() });
     v.truncate(20);
     let _ = std::fs::write(f, serde_json::to_string_pretty(&v).unwrap_or_default());
 }
@@ -112,28 +123,62 @@ fn recent(app: State<App>) -> Vec<Recent> {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    v.into_iter().filter(|r| Path::new(&r.dir).join("project.db").is_file()).collect()
+    v.into_iter()
+        .filter(|r| Path::new(&r.dir).join("project.db").is_file() || Novel::is_novel(Path::new(&r.dir)))
+        .map(|mut r| {
+            r.kind = if Novel::is_novel(Path::new(&r.dir)) { "novel".into() } else { "comic".into() };
+            r
+        })
+        .collect()
 }
 
 fn info(p: &Project) -> Res<ProjectInfo> {
-    Ok(ProjectInfo { dir: p.dir().to_string_lossy().into(), name: p.name(), profile: p.profile().map_err(chain)? })
+    Ok(ProjectInfo {
+        dir: p.dir().to_string_lossy().into(),
+        name: p.name(),
+        profile: p.profile().map_err(chain)?,
+        kind: "comic",
+    })
+}
+
+fn novel_info(n: &Novel) -> Res<ProjectInfo> {
+    Ok(ProjectInfo {
+        dir: n.dir().to_string_lossy().into(),
+        name: n.title().map_err(chain)?,
+        profile: n.profile().map_err(chain)?,
+        kind: "novel",
+    })
 }
 
 fn set_open(app: &App, p: Project) -> Res<ProjectInfo> {
-    remember(&app.engine.home, &p);
+    remember(&app.engine.home, p.dir(), p.name(), "comic");
     let i = info(&p)?;
+    *app.novel.lock().unwrap() = None;
     *app.project.lock().unwrap() = Some(Arc::new(p));
+    Ok(i)
+}
+
+fn set_open_novel(app: &App, n: Novel) -> Res<ProjectInfo> {
+    let i = novel_info(&n)?;
+    remember(&app.engine.home, n.dir(), i.name.clone(), "novel");
+    *app.project.lock().unwrap() = None;
+    *app.novel.lock().unwrap() = Some(Arc::new(n));
     Ok(i)
 }
 
 #[tauri::command]
 fn open_project(app: State<App>, dir: String) -> Res<ProjectInfo> {
-    set_open(&app, Project::open(Path::new(&dir)).map_err(chain)?)
+    let d = Path::new(&dir);
+    if Novel::is_novel(d) {
+        return set_open_novel(&app, Novel::open(d).map_err(chain)?);
+    }
+    set_open(&app, Project::open(d).map_err(chain)?)
 }
 
 #[tauri::command]
 fn close_project(app: State<App>) {
     *app.project.lock().unwrap() = None;
+    *app.novel.lock().unwrap() = None;
 }
 
 #[tauri::command]
@@ -160,6 +205,7 @@ async fn create_project(
         profile.target_lang = t;
     }
     profile.validate().map_err(chain)?;
+    profile.check_readable().map_err(chain)?;
     let dir = PathBuf::from(dir);
     if dir.exists() && dir.read_dir().map_err(err)?.next().is_some() {
         return Err(format!("{} is not empty. Choose a new folder name.", dir.display()));
@@ -394,13 +440,150 @@ fn plan(app: State<App>, profile: Profile) -> Res<Plan> {
 
 #[tauri::command]
 fn set_project_profile(app: State<App>, profile: Profile) -> Res<()> {
+    if let Some(n) = app.novel() {
+        return n.set_profile(&profile).map_err(chain);
+    }
     app.project()?.set_profile(&profile).map_err(chain)
+}
+
+// --------------------------------------------------------------- novels
+
+/// Reads books into a new novel project. A folder made for it is removed
+/// again if a book cannot be read.
+#[tauri::command]
+async fn create_novel(
+    app: State<'_, App>,
+    inputs: Vec<String>,
+    dir: String,
+    profile: String,
+    source: Option<String>,
+    target: Option<String>,
+) -> Res<(ProjectInfo, Vec<String>)> {
+    let mut profile = app.profiles().find(&profile).map_err(chain)?;
+    if let Some(s) = source {
+        profile.source_lang = s;
+    }
+    if let Some(t) = target {
+        profile.target_lang = t;
+    }
+    profile.validate().map_err(chain)?;
+    let dir = PathBuf::from(dir);
+    if dir.exists() && dir.read_dir().map_err(err)?.next().is_some() {
+        return Err(format!("{} is not empty. Choose a new folder name.", dir.display()));
+    }
+    let j = job(&app)?;
+    let d = dir.clone();
+    let (n, warnings) = tauri::async_runtime::spawn_blocking(move || {
+        let mut books = Vec::new();
+        for i in &inputs {
+            books.push(novel::read::read(Path::new(i))?);
+        }
+        let n = Novel::create(&d, &profile, "")?;
+        let mut warnings = Vec::new();
+        let r = books.into_iter().try_for_each(|mut b| {
+            warnings.append(&mut b.warnings);
+            n.add(b).map(|_| ())
+        });
+        match r {
+            Ok(()) => Ok((n, warnings)),
+            Err(e) => {
+                drop(n);
+                let _ = std::fs::remove_dir_all(&d);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(err)?
+    .map_err(chain)?;
+    drop(j);
+    Ok((set_open_novel(&app, n)?, warnings))
+}
+
+fn novel_open(app: &App) -> Res<Arc<Novel>> {
+    app.novel().ok_or_else(|| "No novel is open.".into())
+}
+
+#[tauri::command]
+async fn novel_add(app: State<'_, App>, inputs: Vec<String>) -> Res<(usize, Vec<String>)> {
+    let n = novel_open(&app)?;
+    let _j = job(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (mut chapters, mut warnings) = (0, Vec::new());
+        for i in &inputs {
+            let mut b = novel::read::read(Path::new(i))?;
+            warnings.append(&mut b.warnings);
+            chapters += n.add(b)?;
+        }
+        Ok((chapters, warnings))
+    })
+    .await
+    .map_err(err)?
+    .map_err(chain)
+}
+
+#[tauri::command]
+fn novel_chapters(app: State<App>) -> Res<Vec<novel::Chapter>> {
+    novel_open(&app)?.chapters().map_err(chain)
+}
+
+#[tauri::command]
+fn novel_blocks(app: State<App>, chapter: i64) -> Res<Vec<novel::Block>> {
+    novel_open(&app)?.blocks(chapter).map_err(chain)
+}
+
+#[tauri::command]
+fn novel_set_target(app: State<App>, block: i64, text: String) -> Res<()> {
+    novel_open(&app)?.set_target(block, &text).map_err(chain)
+}
+
+#[tauri::command]
+async fn novel_translate(
+    handle: AppHandle,
+    app: State<'_, App>,
+    chapters: Option<Vec<i64>>,
+    redo: bool,
+) -> Res<NovelSummary> {
+    let n = novel_open(&app)?;
+    let j = job(&app)?;
+    let on = move |e: NovelEvent| {
+        let _ = handle.emit("novel", e);
+    };
+    app.engine.translate_novel(&n, chapters, redo, &on, j.1.clone()).await.map_err(chain)
+}
+
+/// Exports each listed language; with several, files get the language
+/// code before their extension.
+#[tauri::command]
+fn novel_export(
+    app: State<App>,
+    format: novel::write::Format,
+    dest: String,
+    langs: Vec<String>,
+    bilingual: bool,
+) -> Res<Vec<(String, novel::write::Report)>> {
+    let n = novel_open(&app)?;
+    let dest = PathBuf::from(dest);
+    let mut out = Vec::new();
+    for l in &langs {
+        let path = if langs.len() == 1 {
+            dest.clone()
+        } else {
+            let stem = dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "book".into());
+            dest.with_file_name(format!("{stem}.{l}.{}", format.extension()))
+        };
+        out.push((l.clone(), novel::write::export(&n, format, &path, l, bilingual).map_err(chain)?));
+    }
+    Ok(out)
 }
 
 // ------------------------------------------------------------ languages
 
 #[tauri::command]
 fn languages(app: State<App>) -> Res<Vec<String>> {
+    if let Some(n) = app.novel() {
+        return n.languages().map_err(chain);
+    }
     app.project()?.languages().map_err(chain)
 }
 
@@ -408,6 +591,11 @@ fn languages(app: State<App>) -> Res<Vec<String>> {
 /// back as they were left; a new one starts from the cleaned pages.
 #[tauri::command]
 fn switch_language(app: State<App>, lang: String) -> Res<ProjectInfo> {
+    if let Some(n) = app.novel() {
+        let _j = job(&app).map_err(|_| "Wait for the translation to finish, or stop it, before switching language.".to_string())?;
+        n.switch_language(&lang).map_err(chain)?;
+        return novel_info(&n);
+    }
     let p = app.project()?;
     let _j = job(&app).map_err(|_| "Wait for the current run to finish, or stop it, before switching language.".to_string())?;
     p.switch_language(&lang).map_err(chain)?;
@@ -417,7 +605,14 @@ fn switch_language(app: State<App>, lang: String) -> Res<ProjectInfo> {
 /// Exports every listed language: files get the language code before their
 /// extension, folders get one folder per language.
 #[tauri::command]
-fn export_languages(app: State<App>, format: Format, dest: String, langs: Vec<String>) -> Res<Vec<(String, export::Report)>> {
+fn export_languages(
+    app: State<App>,
+    format: Format,
+    dest: String,
+    langs: Vec<String>,
+    options: Option<export::Options>,
+) -> Res<Vec<(String, export::Report)>> {
+    let opts = options.unwrap_or_default();
     let p = app.project()?;
     let _j = job(&app)?;
     let start = p.profile().map_err(chain)?.target_lang;
@@ -433,7 +628,7 @@ fn export_languages(app: State<App>, format: Format, dest: String, langs: Vec<St
                 let ext = dest.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
                 dest.with_file_name(format!("{stem}.{l}{ext}"))
             };
-            out.push((l.clone(), export::export(&p, format, &path, &mut |_| {})?));
+            out.push((l.clone(), export::export_with(&p, format, &path, &opts, &mut |_| {})?));
         }
         Ok(())
     })();
@@ -445,34 +640,49 @@ fn export_languages(app: State<App>, format: Format, dest: String, langs: Vec<St
 
 #[tauri::command]
 fn remove_language(app: State<App>, lang: String) -> Res<()> {
+    if let Some(n) = app.novel() {
+        return n.remove_language(&lang).map_err(chain);
+    }
     app.project()?.remove_language(&lang).map_err(chain)
 }
 
 #[tauri::command]
-fn export_project(app: State<App>, format: Format, dest: String) -> Res<export::Report> {
+fn export_project(app: State<App>, format: Format, dest: String, options: Option<export::Options>) -> Res<export::Report> {
     let p = app.project()?;
-    export::export(&p, format, Path::new(&dest), &mut |_| {}).map_err(chain)
+    export::export_with(&p, format, Path::new(&dest), &options.unwrap_or_default(), &mut |_| {}).map_err(chain)
 }
 
 // ------------------------------------------------- glossary and characters
 
 #[tauri::command]
 fn glossary(app: State<App>) -> Res<Vec<Term>> {
+    if let Some(n) = app.novel() {
+        return n.glossary().map_err(chain);
+    }
     app.project()?.glossary().map_err(chain)
 }
 
 #[tauri::command]
 fn set_glossary(app: State<App>, terms: Vec<Term>) -> Res<()> {
+    if let Some(n) = app.novel() {
+        return n.set_glossary(&terms).map_err(chain);
+    }
     app.project()?.set_glossary(&terms).map_err(chain)
 }
 
 #[tauri::command]
 fn characters(app: State<App>) -> Res<Vec<Character>> {
+    if let Some(n) = app.novel() {
+        return n.characters().map_err(chain);
+    }
     app.project()?.characters().map_err(chain)
 }
 
 #[tauri::command]
 fn set_characters(app: State<App>, characters: Vec<Character>) -> Res<()> {
+    if let Some(n) = app.novel() {
+        return n.set_characters(&characters).map_err(chain);
+    }
     app.project()?.set_characters(&characters).map_err(chain)
 }
 
@@ -624,8 +834,22 @@ fn serve(app: &App, req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
             .unwrap()
     };
     let not_found = || reply(StatusCode::NOT_FOUND, vec![], "text/plain");
-    let Ok(project) = app.project() else { return not_found() };
     let path = req.uri().path().trim_start_matches('/');
+    if let (Some(n), Some(file)) = (app.novel(), path.strip_prefix("images/")) {
+        let kind = match file.rsplit('.').next().unwrap_or("") {
+            "png" => "image/png",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "svg" => "image/svg+xml",
+            "avif" => "image/avif",
+            _ => "image/jpeg",
+        };
+        return match n.image_path(file).and_then(|p| std::fs::read(p).ok()) {
+            Some(b) => reply(StatusCode::OK, b, kind),
+            None => not_found(),
+        };
+    }
+    let Ok(project) = app.project() else { return not_found() };
     let Some((folder, file)) = path.split_once('/') else { return not_found() };
     let ok_folder = ["source", "prepared", "masks", "clean", "output"].contains(&folder);
     let (stem, ext) = file.rsplit_once('.').unwrap_or_default();
@@ -661,7 +885,7 @@ pub fn run() {
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(App { engine, project: Mutex::default(), cancel: Mutex::default() })
+        .manage(App { engine, project: Mutex::default(), novel: Mutex::default(), cancel: Mutex::default() })
         .register_uri_scheme_protocol("mtl", |ctx, req| serve(&ctx.app_handle().state::<App>(), &req))
         .invoke_handler(tauri::generate_handler![
             recent,
@@ -684,6 +908,13 @@ pub fn run() {
             languages,
             switch_language,
             export_languages,
+            create_novel,
+            novel_add,
+            novel_chapters,
+            novel_blocks,
+            novel_set_target,
+            novel_translate,
+            novel_export,
             remove_language,
             glossary,
             set_glossary,

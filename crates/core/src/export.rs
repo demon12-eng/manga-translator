@@ -1,4 +1,5 @@
-//! Writes finished pages as images, CBZ or PDF, and the script as text.
+//! Writes finished pages as images, CBZ, PDF or a fixed-layout EPUB, and the
+//! script as text. Pictures can be fitted to an e-reader's screen.
 
 use std::{
     io::{Cursor, Write},
@@ -23,6 +24,8 @@ pub enum Format {
     Webp,
     Cbz,
     Pdf,
+    /// A fixed-layout e-book, one page per screen.
+    Epub,
     /// The script, for other tools.
     Json,
     /// The script, for reading.
@@ -33,6 +36,53 @@ impl Format {
     /// Image formats write a folder, the others one file.
     pub fn is_folder(self) -> bool {
         matches!(self, Self::Png | Self::Jpg | Self::Webp)
+    }
+}
+
+/// How pictures are written, for reading on a particular screen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// Shrink pages to fit inside this width and height; wide pages fit
+    /// the screen turned sideways.
+    pub fit: Option<(u32, u32)>,
+    /// Shades of grey only, for e-ink screens: smaller files.
+    pub grey: bool,
+    /// JPEG quality, 1 to 100.
+    pub quality: u8,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { fit: None, grey: false, quality: 92 }
+    }
+}
+
+impl Options {
+    fn apply(&self, img: RgbImage) -> RgbImage {
+        let mut img = img;
+        if let Some((w, h)) = self.fit.filter(|(w, h)| *w > 0 && *h > 0) {
+            let (w, h) = if img.width() > img.height() { (w.max(h), w.min(h)) } else { (w.min(h), w.max(h)) };
+            let k = (w as f32 / img.width() as f32).min(h as f32 / img.height() as f32);
+            if k < 1.0 {
+                let (nw, nh) = ((img.width() as f32 * k).round().max(1.0) as u32, (img.height() as f32 * k).round().max(1.0) as u32);
+                img = imageops::resize(&img, nw, nh, imageops::FilterType::CatmullRom);
+            }
+        }
+        if self.grey {
+            img = image::DynamicImage::ImageLuma8(imageops::grayscale(&img)).to_rgb8();
+        }
+        img
+    }
+
+    fn jpeg(&self, img: &RgbImage) -> Result<Vec<u8>> {
+        if self.grey {
+            let mut b = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut b, self.quality.clamp(1, 100))
+                .encode_image(&imageops::grayscale(img))?;
+            return Ok(b);
+        }
+        util::jpeg(img, self.quality.clamp(1, 100))
     }
 }
 
@@ -69,6 +119,10 @@ fn load(p: &Project, group: &[Page], originals: &mut Vec<i64>) -> Result<RgbImag
 }
 
 pub fn export(p: &Project, format: Format, dest: &Path, on: &mut dyn FnMut(usize)) -> Result<Report> {
+    export_with(p, format, dest, &Options::default(), on)
+}
+
+pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on: &mut dyn FnMut(usize)) -> Result<Report> {
     let pages = p.pages()?;
     ensure!(!pages.is_empty(), "The project has no pages.");
     let mut originals = Vec::new();
@@ -85,7 +139,7 @@ pub fn export(p: &Project, format: Format, dest: &Path, on: &mut dyn FnMut(usize
             let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
             for (i, g) in groups.iter().enumerate() {
                 z.start_file(name(i, "jpg"), o)?;
-                z.write_all(&util::jpeg(&load(p, g, &mut originals)?, 92)?)?;
+                z.write_all(&opts.jpeg(&opts.apply(load(p, g, &mut originals)?))?)?;
                 on(i + 1);
             }
             util::write_atomic(dest, &z.finish()?.into_inner())?;
@@ -93,18 +147,31 @@ pub fn export(p: &Project, format: Format, dest: &Path, on: &mut dyn FnMut(usize
         Format::Pdf => {
             let mut pdf = Pdf::new();
             for (i, g) in groups.iter().enumerate() {
-                let img = load(p, g, &mut originals)?;
-                pdf.page(img.width(), img.height(), g[0].width_pt, &util::jpeg(&img, 92)?);
+                // The page keeps its printed size whatever the picture's resolution.
+                // PDF pictures here are RGB, so grey pages are written as RGB.
+                let img = opts.apply(load(p, g, &mut originals)?);
+                pdf.page(img.width(), img.height(), g[0].width_pt, &util::jpeg(&img, opts.quality.clamp(1, 100))?);
                 on(i + 1);
             }
             util::write_atomic(dest, &pdf.finish())?;
         }
+        Format::Epub => {
+            let mut pics = Vec::new();
+            for (i, g) in groups.iter().enumerate() {
+                let img = opts.apply(load(p, g, &mut originals)?);
+                pics.push((img.width(), img.height(), opts.jpeg(&img)?));
+                on(i + 1);
+            }
+            let prof = p.profile()?;
+            let rtl = prof.reading_order == crate::profile::ReadingOrder::RightToLeft;
+            util::write_atomic(dest, &comic_epub(&p.name(), &prof.target_lang, rtl, &pics)?)?;
+        }
         _ => {
             std::fs::create_dir_all(dest)?;
             for (i, g) in groups.iter().enumerate() {
-                let img = load(p, g, &mut originals)?;
+                let img = opts.apply(load(p, g, &mut originals)?);
                 let (e, b) = match format {
-                    Format::Jpg => ("jpg", util::jpeg(&img, 92)?),
+                    Format::Jpg => ("jpg", opts.jpeg(&img)?),
                     f => {
                         let (e, f) = if f == Format::Png { ("png", ImageFormat::Png) } else { ("webp", ImageFormat::WebP) };
                         let mut b = Cursor::new(Vec::new());
@@ -118,6 +185,86 @@ pub fn export(p: &Project, format: Format, dest: &Path, on: &mut dyn FnMut(usize
         }
     }
     Ok(Report { pages: groups.len(), originals, path: dest.into() })
+}
+
+/// A fixed-layout EPUB 3: one page per screen, in the comic's reading
+/// direction.
+fn comic_epub(title: &str, lang: &str, rtl: bool, pics: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
+    use crate::novel::write::{esc, uuid_from};
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    z.start_file("mimetype", stored)?;
+    z.write_all(b"application/epub+zip")?;
+    z.start_file("META-INF/container.xml", deflated)?;
+    z.write_all(
+        br#"<?xml version="1.0" encoding="utf-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>
+"#,
+    )?;
+    let (mut manifest, mut spine) = (String::new(), String::new());
+    for (i, (w, h, jpg)) in pics.iter().enumerate() {
+        let n = i + 1;
+        z.start_file(format!("OEBPS/images/p{n:04}.jpg"), stored)?;
+        z.write_all(jpg)?;
+        z.start_file(format!("OEBPS/p{n:04}.xhtml"), deflated)?;
+        z.write_all(
+            format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{l}\" xml:lang=\"{l}\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width={w}, height={h}\"/>\n<title>{n}</title>\n<style>html,body{{margin:0;padding:0}}img{{display:block;width:{w}px;height:{h}px}}</style>\n</head>\n<body><img src=\"images/p{n:04}.jpg\" alt=\"\"/></body>\n</html>\n",
+                l = esc(lang)
+            )
+            .as_bytes(),
+        )?;
+        let cover = if n == 1 { " properties=\"cover-image\"" } else { "" };
+        manifest.push_str(&format!(
+            "<item id=\"p{n}\" href=\"p{n:04}.xhtml\" media-type=\"application/xhtml+xml\"/>\n<item id=\"i{n}\" href=\"images/p{n:04}.jpg\" media-type=\"image/jpeg\"{cover}/>\n"
+        ));
+        spine.push_str(&format!("<itemref idref=\"p{n}\"/>\n"));
+    }
+    z.start_file("OEBPS/nav.xhtml", deflated)?;
+    z.write_all(
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">\n<head><meta charset=\"utf-8\"/><title>{t}</title></head>\n<body><nav epub:type=\"toc\"><ol><li><a href=\"p0001.xhtml\">{t}</a></li></ol></nav></body>\n</html>\n",
+            t = esc(title)
+        )
+        .as_bytes(),
+    )?;
+    let modified = util::now().split('.').next().unwrap_or_default().trim_end_matches('Z').to_string() + "Z";
+    let id = format!("urn:uuid:{}", uuid_from(&format!("{title}\0{lang}\0{}", pics.len())));
+    z.start_file("OEBPS/content.opf", deflated)?;
+    z.write_all(
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id" xml:lang="{l}">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="id">{id}</dc:identifier>
+<dc:title>{t}</dc:title>
+<dc:language>{l}</dc:language>
+<meta property="dcterms:modified">{modified}</meta>
+<meta property="rendition:layout">pre-paginated</meta>
+<meta property="rendition:spread">landscape</meta>
+<meta name="cover" content="i1"/>
+<meta name="fixed-layout" content="true"/>
+<meta name="book-type" content="comic"/>
+<meta name="primary-writing-mode" content="{mode}"/>
+</metadata>
+<manifest>
+<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+{manifest}</manifest>
+<spine page-progression-direction="{dir}">
+{spine}</spine>
+</package>
+"#,
+            l = esc(lang),
+            t = esc(title),
+            dir = if rtl { "rtl" } else { "ltr" },
+            mode = if rtl { "horizontal-rl" } else { "horizontal-lr" },
+        )
+        .as_bytes(),
+    )?;
+    Ok(z.finish()?.into_inner())
 }
 
 fn script_json(p: &Project, pages: &[Page]) -> Result<String> {
@@ -222,6 +369,40 @@ mod tests {
 
     use super::*;
     use crate::profile::Profile;
+
+    #[test]
+    fn comic_epubs_and_e_reader_pages() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Project::create(&d.path().join("p"), &Profile::default()).unwrap();
+        for (i, (w, h)) in [(800, 1200), (1600, 1200)].into_iter().enumerate() {
+            let rel = format!("prepared/{:04}.png", i + 1);
+            let img = RgbImage::from_pixel(w, h, Rgb([200, 30, 30]));
+            util::save_png(&p.dir().join(&rel), &image::DynamicImage::ImageRgb8(img)).unwrap();
+            p.add_page("source/x.png", Some(&rel), (w, h), "x", None).unwrap();
+        }
+        let opts = Options { fit: Some((400, 500)), grey: true, quality: 80 };
+        let out = d.path().join("j");
+        export_with(&p, Format::Jpg, &out, &opts, &mut |_| {}).unwrap();
+        let a = util::load_rgb(&out.join("0001.jpg")).unwrap();
+        assert_eq!(a.dimensions(), (333, 500));
+        let px = a.get_pixel(10, 10);
+        assert!(px[0].abs_diff(px[1]) < 3, "grey");
+        // A wide page fits the screen turned sideways.
+        assert_eq!(util::load_rgb(&out.join("0002.jpg")).unwrap().dimensions(), (500, 375));
+
+        let e = d.path().join("c.epub");
+        export_with(&p, Format::Epub, &e, &opts, &mut |_| {}).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&e).unwrap()).unwrap();
+        assert_eq!(z.by_index(0).unwrap().name().unwrap(), "mimetype");
+        let mut opf = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("OEBPS/content.opf").unwrap(), &mut opf).unwrap();
+        assert!(opf.contains("pre-paginated") && opf.contains("page-progression-direction=\"rtl\""));
+        assert!(z.by_name("OEBPS/images/p0002.jpg").is_ok());
+        // The comic importer reads it back in order.
+        let p2 = Project::create(&d.path().join("p2"), &Profile::default()).unwrap();
+        let r = crate::import::import(&p2, &[e], None, &Default::default(), &mut |_| {}).unwrap();
+        assert_eq!(r.pages, 2);
+    }
 
     #[test]
     fn strips_are_stitched_and_originals_reported() {

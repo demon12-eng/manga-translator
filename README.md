@@ -1,13 +1,14 @@
 # Manga Translator
 
-A free, open-source program that translates manga pages on your own computer.
-It finds the text, reads it, translates it, paints it out and letters the
-translation back in. With a local profile no page, text or image leaves the
+A free, open-source program that translates manga and comics, and novels, on
+your own computer. For comics it finds the text, reads it, translates it, paints
+it out and letters the translation back in. For novels it translates the book
+paragraph by paragraph and writes it out as an e-book or document. With a local profile no page, text or image leaves the
 machine; with a cloud profile only the translation step talks to a provider,
 using your own API key.
 
 > **Status: early development (v0.1).** The pipeline, the `mtl` command and the
-> desktop app work end to end on Windows. There is no installer yet. See
+> desktop app work end to end on Windows (portable zip and installer). See
 > [CHANGELOG.md](CHANGELOG.md) and [CONTEXT.md](CONTEXT.md).
 
 ## What it does
@@ -16,7 +17,7 @@ using your own API key.
 | --- | --- | --- |
 | Import | JPG, PNG, WebP, AVIF, PDF, CBZ/ZIP, CBR, EPUB or a folder. Optional denoise, descreen, upscale and webtoon slicing. | This computer |
 | Detect | Finds speech bubbles, text in bubbles and free text, plus a pixel mask of the lettering. Panels are found to set the reading order. | ONNX Runtime (GPU or CPU) |
-| OCR | Reads Japanese, vertical or horizontal, with manga-ocr. Short kana-only free text is tagged as a sound effect. | ONNX Runtime |
+| OCR | Japanese with manga-ocr (vertical or horizontal; short kana-only free text is tagged as a sound effect). Chinese, English, Korean, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Indonesian, Russian and Ukrainian with PaddleOCR. | ONNX Runtime |
 | Translate | One request per page with the glossary, character sheet and the previous page as context. | Bundled llama.cpp server with a listed model or your own GGUF file, or your own Ollama / LM Studio / OpenAI-compatible server, Anthropic or Gemini |
 | Inpaint | Flat fill on plain bubbles, LaMa where text sits on art or screentone. | ONNX Runtime |
 | Typeset | Fits the text to the bubble's real outline, with line breaks where a reader pauses, shouts lettered large where the original is, and vertical text for Japanese or Chinese. See [docs/LETTERING.md](docs/LETTERING.md). | This computer |
@@ -52,7 +53,26 @@ editor you can:
 - change a bubble's font, size, alignment or colour, or ask for a new translation;
 - keep a glossary and character sheet, with suggestions from the model;
 - undo and redo every edit (`Ctrl+Z`, `Ctrl+Y`);
-- export to CBZ, PDF, a folder of pictures or the script.
+- translate the same pages into several languages: the language menu in the top
+  bar switches between them, and **Languages…** adds one and translates it
+  (cleaning is shared, so only translation and lettering run again);
+- export to CBZ, PDF, a fixed-layout EPUB, a folder of pictures or the script,
+  one language or several at once, optionally resized and in greyscale for an
+  e-reader.
+
+### Novels and light novels
+
+On the home screen, choose **Novels and light novels**, then drop an EPUB, Word
+(`.docx`), text, Markdown or HTML file. Text files in Japanese, Chinese or
+Korean encodings (Shift_JIS, GB18030, Big5, EUC-KR) are recognised. The book is
+split into chapters and paragraphs; **Translate all** sends a few dozen
+paragraphs at a time with the glossary and the paragraphs before them as
+context. Each paragraph shows the original beside the translation, which you
+can edit (edited paragraphs are never overwritten). Like comics, a book can hold
+several languages. Export writes EPUB, Word, plain text, Markdown or a single
+web page, optionally bilingual (each paragraph in the original, then its
+translation). Paragraphs not yet translated are kept in the original. Books
+with DRM cannot be read.
 
 Settings has profiles, API keys (kept in the system keychain) and the model
 manager, which shows each model's size, host and licence before downloading.
@@ -123,7 +143,7 @@ Other commands:
 | --- | --- |
 | `mtl status <project>` | Which stage is done, out of date or failed for each page, and what needs a look |
 | `mtl run <project> --from translate` | Redo translation and what follows |
-| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, or the script as `json` / `txt` |
+| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader |
 | `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
 | `mtl models list` | Also `download`, `verify`, `delete` |
 | `mtl profiles` | List profiles; `mtl profiles "<name>"` prints one as TOML |

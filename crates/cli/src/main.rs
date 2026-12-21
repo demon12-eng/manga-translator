@@ -78,6 +78,15 @@ enum Cmd {
         /// Replace existing files.
         #[arg(long)]
         force: bool,
+        /// Shrink pages to fit a screen, e.g. 1264x1680 for a Kobo Libra.
+        #[arg(long, value_name = "WIDTHxHEIGHT")]
+        fit: Option<String>,
+        /// Shades of grey only, for e-ink screens.
+        #[arg(long)]
+        grey: bool,
+        /// JPEG quality, 1 to 100.
+        #[arg(long, default_value_t = 92)]
+        quality: u8,
     },
     /// Show which pages are done and what needs a look.
     Status { project: PathBuf },
@@ -145,6 +154,7 @@ enum Fmt {
     Webp,
     Cbz,
     Pdf,
+    Epub,
     Json,
     Txt,
 }
@@ -157,6 +167,7 @@ impl From<Fmt> for Format {
             Fmt::Webp => Self::Webp,
             Fmt::Cbz => Self::Cbz,
             Fmt::Pdf => Self::Pdf,
+            Fmt::Epub => Self::Epub,
             Fmt::Json => Self::Json,
             Fmt::Txt => Self::Txt,
         }
@@ -237,7 +248,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             print_review(&p)?;
             println!("Project: {}", p.dir().display());
             if let Some(f) = export {
-                write_export(&p, f, out, true)?;
+                write_export(&p, f, out, true, &export::Options::default())?;
             }
             Ok(if s.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) })
         }
@@ -255,8 +266,16 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             add_pages(&engine, &p, &inputs, &cancel)?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Export { project, format, out, force } => {
-            write_export(&Project::open(&project)?, format, out, force)?;
+        Cmd::Export { project, format, out, force, fit, grey, quality } => {
+            let fit = match fit {
+                Some(s) => {
+                    let (w, h) = s.split_once(['x', 'X']).context("--fit takes WIDTHxHEIGHT, such as 1264x1680")?;
+                    Some((w.trim().parse()?, h.trim().parse()?))
+                }
+                None => None,
+            };
+            let opts = export::Options { fit, grey, quality };
+            write_export(&Project::open(&project)?, format, out, force, &opts)?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Status { project } => {
@@ -411,7 +430,7 @@ fn add_pages(engine: &Engine, p: &Project, inputs: &[PathBuf], cancel: &Cancella
     Ok(())
 }
 
-fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool) -> Result<()> {
+fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool, opts: &export::Options) -> Result<()> {
     let format = Format::from(f);
     let ext = format!("{format:?}").to_lowercase();
     let out = out.unwrap_or_else(|| {
@@ -420,7 +439,7 @@ fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool) -> Resul
     });
     let taken = if out.is_dir() { out.read_dir()?.next().is_some() } else { out.exists() };
     ensure!(force || !taken, "{} already exists. Use --force to replace it.", out.display());
-    let r = export::export(p, format, &out, &mut |_| {})?;
+    let r = export::export_with(p, format, &out, opts, &mut |_| {})?;
     if !r.originals.is_empty() {
         let l: Vec<String> = r.originals.iter().map(i64::to_string).collect();
         eprintln!("Not translated yet, exported as they were: pages {}", l.join(", "));

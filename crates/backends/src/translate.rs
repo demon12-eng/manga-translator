@@ -48,6 +48,8 @@ pub struct TranslateRequest {
     pub page_jpegs: Vec<Vec<u8>>,
     pub keep_honorifics: bool,
     pub temperature: f32,
+    /// Paragraphs of a novel rather than comic lettering.
+    pub prose: bool,
 }
 
 pub type TranslateResponse = BTreeMap<i64, String>;
@@ -82,6 +84,8 @@ pub struct Prompts {
     pub user: String,
     pub hy_mt2: String,
     pub suggest: String,
+    pub novel_system: String,
+    pub novel_user: String,
 }
 
 impl Prompts {
@@ -95,6 +99,8 @@ impl Prompts {
             user: get("translate.user.md", include_str!("../../../prompts/translate.user.md")),
             hy_mt2: get("hy-mt2.user.md", include_str!("../../../prompts/hy-mt2.user.md")),
             suggest: get("suggest-terms.user.md", include_str!("../../../prompts/suggest-terms.user.md")),
+            novel_system: get("novel.system.md", include_str!("../../../prompts/novel.system.md")),
+            novel_user: get("novel.user.md", include_str!("../../../prompts/novel.user.md")),
         }
     }
 
@@ -196,6 +202,11 @@ fn still_in_source(source: &str, target: &str, s: &str) -> bool {
 
 /// Cleans one translated line; `None` if it is empty or still in the source language.
 fn accept(req: &TranslateRequest, s: &str) -> Option<String> {
+    if req.prose {
+        // Book dialogue keeps its quotation marks.
+        let s = s.trim();
+        return (!s.is_empty() && !still_in_source(&req.source_lang, &req.target_lang, s)).then(|| s.to_string());
+    }
     let s = s.trim().trim_matches(|c| "「」『』".contains(c)).trim();
     let s = s
         .strip_prefix('"')
@@ -255,6 +266,11 @@ impl LlmTranslator {
                     ("regions", &serde_json::to_string_pretty(&data).unwrap()),
                 ],
             );
+            let text = if req.prose {
+                text.replace("lines of comic dialogue in reading order", "consecutive paragraphs of a novel")
+            } else {
+                text
+            };
             return ChatRequest { messages: vec![Msg::user(text)], ..base };
         }
         let list = |v: Vec<String>| if v.is_empty() { "(none)".to_string() } else { v.join("\n") };
@@ -276,8 +292,13 @@ impl LlmTranslator {
             })
             .collect();
         let honorifics = honorifics_rule(&req.source_lang, req.keep_honorifics);
+        let (system_tpl, user_tpl) = if req.prose {
+            (&self.prompts.novel_system, &self.prompts.novel_user)
+        } else {
+            (&self.prompts.system, &self.prompts.user)
+        };
         let system = fill(
-            &self.prompts.system,
+            system_tpl,
             &[
                 ("source_lang", language_name(&req.source_lang)),
                 ("target_lang", target),
@@ -288,7 +309,7 @@ impl LlmTranslator {
             ],
         );
         let mut m = Msg::user(fill(
-            &self.prompts.user,
+            user_tpl,
             &[("context", &context), ("regions", &serde_json::to_string_pretty(&regions).unwrap())],
         ));
         m.jpegs = req.page_jpegs.clone();

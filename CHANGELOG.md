@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### 2026-12-21: novels, any language, several languages (branch `linux-macos`)
+
+- **Home screen** asks what to translate: manga and comics, or novels and
+  light novels. The choice is remembered; dropping a file also picks it.
+- **Novels and light novels**: import EPUB, DOCX, TXT, Markdown and HTML
+  (with Japanese, Chinese and Korean text encodings); translate by chapter or
+  the whole book with glossary and context; edit any paragraph; export to
+  EPUB, DOCX, TXT, Markdown or HTML, optionally bilingual.
+- **Any source and target language**: comics can now be read from Chinese
+  (simplified and traditional), English, Korean, Spanish, French, German,
+  Italian, Portuguese, Polish, Dutch, Indonesian, Russian and Ukrainian with
+  PaddleOCR, besides Japanese with manga-ocr; 28 target languages. Novels
+  accept any of them as source. A translation still in the source language is
+  rejected and asked for again.
+- **Several languages per project**: the top bar switches language; each keeps
+  its own translations, lettered pages and glossary, while cleaning is shared.
+  **Languages…** adds languages and translates the checked ones in turn.
+  Export can write several languages at once (`dest/<lang>` or `name.<lang>.ext`).
+- **Comic EPUB and e-reader export**: fixed-layout EPUB 3 with the right page
+  direction; optional page size, greyscale and JPEG quality (`--fit`,
+  `--grey`, `--quality` on the command line). Ideas taken from reCBZ, no code
+  (it is GPL-3.0).
+
 ### 2026-12-21: Linux and macOS (branch `linux-macos`)
 
 - The app ends its translation servers when it exits, and the next start ends

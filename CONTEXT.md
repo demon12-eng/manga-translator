@@ -14,6 +14,8 @@ this file with every push.
 | CLI (`mtl`) | Done. |
 | Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. Portable zip and NSIS installer from `scripts/release.ps1`. |
 | macOS and Linux | Branch `linux-macos`: packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
+| Languages | Branch `linux-macos`: comics from 15 source languages (manga-ocr for Japanese, PaddleOCR for the rest), 28 targets; several languages per project. |
+| Novels | Branch `linux-macos`: book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML, export EPUB/DOCX/TXT/MD/HTML. |
 
 ### Verified on the development machine
 
@@ -48,7 +50,26 @@ for llama.cpp).
   be driven remotely; the commands behind them were called directly), model
   download from the Models tab, saving an API key.
 
+- Branch `linux-macos`, on Windows: 88 tests pass, including the PaddleOCR
+  readers on lettered sample lines (`MT_MODELS` set): English, Spanish,
+  German, Korean and Chinese read back exactly; Russian 0.94 (a stray mark
+  from the Ё dots). Novel import and export of every format read back by the
+  app's own reader; novel translation against a stand-in OpenAI-compatible
+  server, including paragraphs a reply leaves out. The built interface was
+  clicked through in a browser with stand-in replies for the app's commands:
+  home screen choice, new book, novel editor, translate with progress,
+  Languages dialog, export with several languages and bilingual.
+
 ### Not verified yet
+
+- Branch `linux-macos`: the novel path and the language switching in the real
+  desktop app with a real model; real-world EPUB, DOCX and TXT novels;
+  PaddleOCR on real comic pages (only lettered sample lines were tried).
+- Vietnamese, Thai, Arabic and Hindi pages cannot be read (no reader in the
+  registry); they work as targets and as novel sources.
+- Korean and Chinese lettering on Linux needs system CJK fonts
+  (`fonts-noto-cjk`); only Noto Sans JP is bundled.
+- Word export carries no pictures.
 
 - Cloud backends (Anthropic, Gemini, OpenAI-compatible): no API key was used.
   The request formats follow the providers' current documentation and have unit tests.
@@ -88,7 +109,13 @@ for llama.cpp).
   page is capped at 1.2× the median size, so short lines do not shout.
 - **Anthropic.** Current models reject `temperature`, so it is not sent.
   Structured output uses `output_config.format`.
-- **Not in v1:** Baberu OCR (sources other than Japanese), cloud OCR and
+- **Other source languages.** PaddleOCR text readers instead of the design's
+  Baberu OCR: Apache-2.0, small ONNX files, official releases. Line cutting is
+  ours, since the PaddleOCR text detector would duplicate ours.
+- **reCBZ** (GPL-3.0) was reviewed: its EPUB and e-reader ideas were added,
+  no code was taken. Its other features (format conversion, page
+  repacking) the app already has.
+- **Not in v1:** cloud OCR cloud OCR and
   inpainting, Gemma 4 31B and Index-Translate in the registry (not yet checked).
 - **Data folder.** `~/.manga-translator` (override with `MTL_HOME`): models,
   profiles, prompt overrides, extra fonts, keys file only if chosen.

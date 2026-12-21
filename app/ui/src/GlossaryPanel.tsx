@@ -3,10 +3,12 @@ import { api, message, type Character, type Term } from "./api";
 
 export default function GlossaryPanel({
   busy,
+  canSuggest = true,
   onError,
   onChanged,
 }: {
   busy: boolean;
+  canSuggest?: boolean;
   onError: (e: unknown) => void;
   onChanged: () => void;
 }) {
@@ -64,9 +66,11 @@ export default function GlossaryPanel({
       </p>
       <div className="row">
         <h3 className="grow">Terms</h3>
-        <button disabled={busy || asking} onClick={suggest} title="Ask the model for names that recur in this book">
-          {asking ? "Asking…" : "Suggest"}
-        </button>
+        {canSuggest && (
+          <button disabled={busy || asking} onClick={suggest} title="Ask the model for names that recur in this book">
+            {asking ? "Asking…" : "Suggest"}
+          </button>
+        )}
         <button
           onClick={() => {
             setTerms([...terms, { source: "", target: "", note: "" }]);

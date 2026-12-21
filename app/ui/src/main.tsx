@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api, message, type ProjectInfo } from "./api";
 import Home from "./Home";
 import Editor from "./Editor";
+import NovelEditor from "./NovelEditor";
 import Settings from "./Settings";
 import "./style.css";
 
@@ -26,9 +27,10 @@ function App() {
   switch (view.name) {
     case "home":
       return <Home onOpen={(project) => setView({ name: "project", project })} onSettings={openSettings} />;
-    case "project":
+    case "project": {
+      const Ed = view.project.kind === "novel" ? NovelEditor : Editor;
       return (
-        <Editor
+        <Ed
           key={view.project.dir}
           project={view.project}
           onClose={() => {
@@ -39,6 +41,7 @@ function App() {
           onProfile={(profile) => setView({ name: "project", project: { ...view.project, profile } })}
         />
       );
+    }
     case "settings":
       return <Settings onBack={() => setView(view.back)} />;
   }

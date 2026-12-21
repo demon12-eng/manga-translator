@@ -1,10 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, message, SOURCE_LANGS, TARGET_LANGS, type Profile, type ProjectInfo, type Recent } from "./api";
+import {
+  api,
+  message,
+  NOVEL_FILES,
+  SOURCE_LANGS,
+  TARGET_LANGS,
+  type Profile,
+  type ProjectInfo,
+  type Recent,
+} from "./api";
 
 const FILES = ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar", "epub"];
+type Mode = "comic" | "novel";
+const ext = (p: string) => p.split(".").pop()?.toLowerCase() ?? "";
 
 export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) => void; onSettings: () => void }) {
   const [recent, setRecent] = useState<Recent[]>([]);
@@ -18,6 +29,16 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [info, setInfo] = useState<{ version: string; pdf: boolean } | null>(null);
+  const [mode, setModeState] = useState<Mode | null>(() => (localStorage.getItem("mode") as Mode | null) ?? null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const setMode = (m: Mode) => {
+    localStorage.setItem("mode", m);
+    setModeState(m);
+    setInputs([]);
+    setSource("");
+    setTarget("");
+  };
 
   useEffect(() => {
     api.recent().then(setRecent).catch((e) => setError(message(e)));
@@ -56,12 +77,21 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
         /* not a project: treat it as pages */
       }
     }
+    // Text files can only be novels; pictures and archives only comics.
+    const exts = paths.map(ext);
+    if (exts.every((e) => NOVEL_FILES.includes(e) && e !== "epub")) setMode("novel");
+    else if (exts.some((e) => FILES.includes(e) && e !== "epub")) setMode("comic");
+    else if (!modeRef.current) setMode("comic");
     setInputs(paths);
     setDir(await api.suggestDir(paths[0]));
   }
 
   async function pickFiles() {
-    const r = await open({ multiple: true, filters: [{ name: "Manga pages", extensions: FILES }] });
+    const r = await open({
+      multiple: true,
+      filters:
+        mode === "novel" ? [{ name: "Books", extensions: NOVEL_FILES }] : [{ name: "Manga pages", extensions: FILES }],
+    });
     if (r) choose(Array.isArray(r) ? r : [r]);
   }
 
@@ -88,7 +118,13 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
     setError(null);
     setBusy("Importing…");
     try {
-      onOpen(await api.createProject(inputs, dir, profile, source || undefined, target || undefined));
+      if (mode === "novel") {
+        const [p, warnings] = await api.createNovel(inputs, dir, profile, source || undefined, target || undefined);
+        if (warnings.length) setError(warnings.join(" "));
+        onOpen(p);
+      } else {
+        onOpen(await api.createProject(inputs, dir, profile, source || undefined, target || undefined));
+      }
     } catch (e) {
       setError(message(e));
     } finally {
@@ -97,6 +133,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   }
 
   const chosen = profiles.find((p) => p.name === profile);
+  const sources = mode === "novel" ? TARGET_LANGS : SOURCE_LANGS;
   const from = source || chosen?.source_lang || "ja";
   const into = target || chosen?.target_lang || "en";
   return (
@@ -109,22 +146,56 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
       <div className="page">
         <div className="page-inner">
           <div className="card">
-            <h2>New project</h2>
+            <h2>What do you want to translate?</h2>
+            <div className="modes">
+              <button className={`mode ${mode === "comic" ? "on" : ""}`} onClick={() => setMode("comic")}>
+                <strong>Manga and comics</strong>
+                <span className="muted small">
+                  Pages are read, cleaned and lettered in the new language. Manga, manhwa, manhua, webtoons and comics.
+                </span>
+              </button>
+              <button className={`mode ${mode === "novel" ? "on" : ""}`} onClick={() => setMode("novel")}>
+                <strong>Novels and light novels</strong>
+                <span className="muted small">
+                  Books are translated paragraph by paragraph, and saved as EPUB, Word, text, Markdown or a web page.
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {mode && (
+          <div className="card">
+            <h2>{mode === "novel" ? "New book" : "New project"}</h2>
             {inputs.length === 0 ? (
               <div className={`drop ${over ? "over" : ""}`}>
-                <p style={{ marginTop: 0 }}>Drop pages, a folder, a PDF, a CBZ / CBR or an EPUB here</p>
-                <div className="row" style={{ justifyContent: "center" }}>
-                  <button onClick={pickFiles}>Choose files…</button>
-                  <button onClick={pickFolder}>Choose a folder…</button>
-                </div>
-                <p className="muted small" style={{ marginBottom: 0 }}>
-                  JPG, PNG, WebP, AVIF, {info?.pdf === false ? "" : "PDF, "}CBZ, CBR, EPUB
-                  {info?.pdf === false ? " (PDF needs PDFium: Settings → Models)" : ""}
-                </p>
+                {mode === "novel" ? (
+                  <>
+                    <p style={{ marginTop: 0 }}>Drop an EPUB, a Word document, a text, Markdown or HTML file here</p>
+                    <div className="row" style={{ justifyContent: "center" }}>
+                      <button onClick={pickFiles}>Choose files…</button>
+                    </div>
+                    <p className="muted small" style={{ marginBottom: 0 }}>
+                      EPUB, DOCX, TXT, Markdown, HTML. Several files become one book, in the order chosen. Books with
+                      DRM cannot be read.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p style={{ marginTop: 0 }}>Drop pages, a folder, a PDF, a CBZ / CBR or an EPUB here</p>
+                    <div className="row" style={{ justifyContent: "center" }}>
+                      <button onClick={pickFiles}>Choose files…</button>
+                      <button onClick={pickFolder}>Choose a folder…</button>
+                    </div>
+                    <p className="muted small" style={{ marginBottom: 0 }}>
+                      JPG, PNG, WebP, AVIF, {info?.pdf === false ? "" : "PDF, "}CBZ, CBR, EPUB
+                      {info?.pdf === false ? " (PDF needs PDFium: Settings → Models)" : ""}
+                    </p>
+                  </>
+                )}
               </div>
             ) : (
               <div className="form">
-                <span className="muted">Pages from</span>
+                <span className="muted">{mode === "novel" ? "Book" : "Pages from"}</span>
                 <div className="row">
                   <span className="grow" title={inputs.join("\n")}>
                     {inputs.length === 1 ? inputs[0] : `${inputs.length} items`}
@@ -146,7 +217,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                     Browse…
                   </button>
                 </div>
-                <span className="muted">Pages are in</span>
+                <span className="muted">{mode === "novel" ? "The book is in" : "Pages are in"}</span>
                 <div className="row">
                   <select
                     value={from}
@@ -155,7 +226,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                       if (into === e.target.value) setTarget(e.target.value === "en" ? "ja" : "en");
                     }}
                   >
-                    {SOURCE_LANGS.map(([v, n]) => (
+                    {sources.map(([v, n]) => (
                       <option key={v} value={v}>
                         {n}
                       </option>
@@ -171,7 +242,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                   </select>
                 </div>
                 <span />
-                <span className="muted small">More languages can be added to the project later, from the editor.</span>
+                <span className="muted small">More languages can be added later, from the editor.</span>
                 <span className="muted">Profile</span>
                 <div className="row">
                   <select className="grow" value={profile} onChange={(e) => setProfile(e.target.value)}>
@@ -196,6 +267,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
             )}
             {error && <div className="error">{error}</div>}
           </div>
+          )}
 
           <div className="card">
             <div className="row">
@@ -206,6 +278,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
             {recent.map((r) => (
               <div key={r.dir} className="list-item" onClick={() => openDir(r.dir)}>
                 <strong>{r.name}</strong>
+                <span className="badge">{r.kind === "novel" ? "Book" : "Comic"}</span>
                 <span className="muted small grow">{r.dir}</span>
               </div>
             ))}

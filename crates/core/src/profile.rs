@@ -278,6 +278,17 @@ pub struct StyleRules {
 impl Profile {
     /// The OCR model for the source language. Japanese uses the profile's
     /// choice; every other language has one reader.
+    /// Comic pages can be read in this profile's source language.
+    pub fn check_readable(&self) -> Result<()> {
+        ensure!(
+            SOURCE_LANGS.iter().any(|(l, _)| *l == self.source_lang),
+            "Comic pages in `{}` cannot be read yet. Supported: {}.",
+            self.source_lang,
+            SOURCE_LANGS.iter().map(|(l, _)| *l).collect::<Vec<_>>().join(", ")
+        );
+        Ok(())
+    }
+
     pub fn ocr_model(&self) -> String {
         match SOURCE_LANGS.iter().find(|(l, _)| *l == self.source_lang) {
             Some((_, m)) if self.source_lang != "ja" => m.to_string(),
@@ -293,12 +304,7 @@ impl Profile {
 
     pub fn validate(&self) -> Result<()> {
         ensure!(!self.name.trim().is_empty(), "The profile needs a name.");
-        ensure!(
-            SOURCE_LANGS.iter().any(|(l, _)| *l == self.source_lang),
-            "Pages in `{}` cannot be read yet. Supported: {}.",
-            self.source_lang,
-            SOURCE_LANGS.iter().map(|(l, _)| *l).collect::<Vec<_>>().join(", ")
-        );
+        ensure!(crate::project::valid_lang(&self.source_lang), "`{}` is not a language code.", self.source_lang);
         ensure!(crate::project::valid_lang(&self.target_lang), "`{}` is not a language code.", self.target_lang);
         if let Some(h) = self.translate.remote_host()? {
             ensure!(

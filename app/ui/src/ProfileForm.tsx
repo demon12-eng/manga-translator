@@ -21,7 +21,16 @@ const BACKENDS: Record<Profile["translate"]["backend"], string> = {
 const DEVICES = ["auto", "directml", "cuda", "coreml", "cpu"];
 
 /** Edits the settings people change most. Other fields keep their values. */
-export default function ProfileForm({ value: p, onChange }: { value: Profile; onChange: (p: Profile) => void }) {
+/** `novel` hides what only comics use: reading order, lettering, pages and models. */
+export default function ProfileForm({
+  value: p,
+  onChange,
+  novel = false,
+}: {
+  value: Profile;
+  onChange: (p: Profile) => void;
+  novel?: boolean;
+}) {
   const [models, setModels] = useState<ModelView[]>([]);
   const [fonts, setFonts] = useState<string[]>([]);
   useEffect(() => {
@@ -55,14 +64,18 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
           </option>
         ))}
       </select>
-      <span className="muted">Reading order</span>
-      <select
-        value={p.reading_order}
-        onChange={(e) => onChange({ ...p, reading_order: e.target.value as Profile["reading_order"] })}
-      >
-        <option value="right-to-left">Right to left (manga)</option>
-        <option value="left-to-right">Left to right</option>
-      </select>
+      {!novel && (
+        <>
+          <span className="muted">Reading order</span>
+          <select
+            value={p.reading_order}
+            onChange={(e) => onChange({ ...p, reading_order: e.target.value as Profile["reading_order"] })}
+          >
+            <option value="right-to-left">Right to left (manga)</option>
+            <option value="left-to-right">Left to right</option>
+          </select>
+        </>
+      )}
       <span className="muted">Keep everything local</span>
       <label className="check">
         <input
@@ -218,6 +231,8 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
         <option value="keep">Keep (-san, -kun, senpai)</option>
         <option value="adapt">Adapt to the target language</option>
       </select>
+      {!novel && (
+        <>
       <span className="muted">Sound effects</span>
       <select value={p.style.sfx} onChange={(e) => set("style", { sfx: e.target.value as Profile["style"]["sfx"] })}>
         <option value="leave">Leave the art alone</option>
@@ -358,6 +373,8 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
           <option key={d}>{d}</option>
         ))}
       </select>
+        </>
+      )}
     </div>
   );
 }

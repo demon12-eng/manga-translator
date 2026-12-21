@@ -103,11 +103,42 @@ export interface ProjectInfo {
   dir: string;
   name: string;
   profile: Profile;
+  kind: "comic" | "novel";
 }
 export interface Recent {
   dir: string;
   name: string;
+  kind: "comic" | "novel";
 }
+export type BlockKind = "p" | "h" | "img" | "hr";
+export interface Chapter {
+  id: number;
+  seq: number;
+  title: string;
+  texts: number;
+  done: number;
+}
+export interface Block {
+  id: number;
+  chapter_id: number;
+  seq: number;
+  kind: BlockKind;
+  source: string;
+  target: string;
+  edited: boolean;
+}
+export type NovelEvent =
+  | { type: "started"; total: number; place: string }
+  | { type: "progress"; done: number; total: number; chapter: number };
+export interface NovelSummary {
+  done: number;
+  missed: number;
+  cancelled: boolean;
+  egress: Record<string, number>;
+  error: string | null;
+}
+export type NovelFormat = "epub" | "docx" | "txt" | "md" | "html";
+export const NOVEL_FILES = ["epub", "docx", "txt", "md", "markdown", "html", "htm", "xhtml"];
 export interface Term {
   source: string;
   target: string;
@@ -146,7 +177,12 @@ export type RunEvent =
   | { type: "page-done"; stage: Stage; page: number; done: number; total: number; error: string | null }
   | { type: "stage-finished"; stage: Stage }
   | { type: "finished"; failed: number; cancelled: boolean };
-export type ExportFormat = "png" | "jpg" | "webp" | "cbz" | "pdf" | "json" | "txt";
+export type ExportFormat = "png" | "jpg" | "webp" | "cbz" | "pdf" | "epub" | "json" | "txt";
+export interface ExportOptions {
+  fit: [number, number] | null;
+  grey: boolean;
+  quality: number;
+}
 
 /** Languages pages can be read in (each has an OCR model). */
 export const SOURCE_LANGS: [string, string][] = [
@@ -210,11 +246,31 @@ export const api = {
   closeProject: () => invoke<void>("close_project"),
   createProject: (inputs: string[], dir: string, profile: string, source?: string, target?: string) =>
     invoke<ProjectInfo>("create_project", { inputs, dir, profile, source, target }),
+  createNovel: (inputs: string[], dir: string, profile: string, source?: string, target?: string) =>
+    invoke<[ProjectInfo, string[]]>("create_novel", { inputs, dir, profile, source, target }),
+  novelAdd: (inputs: string[]) => invoke<[number, string[]]>("novel_add", { inputs }),
+  novelChapters: () => invoke<Chapter[]>("novel_chapters"),
+  novelBlocks: (chapter: number) => invoke<Block[]>("novel_blocks", { chapter }),
+  novelSetTarget: (block: number, text: string) => invoke<void>("novel_set_target", { block, text }),
+  novelTranslate: (chapters: number[] | null, redo: boolean) =>
+    invoke<NovelSummary>("novel_translate", { chapters, redo }),
+  novelExport: (format: NovelFormat, dest: string, langs: string[], bilingual: boolean) =>
+    invoke<[string, { path: string; chapters: number; untranslated: number }][]>("novel_export", {
+      format,
+      dest,
+      langs,
+      bilingual,
+    }),
   languages: () => invoke<string[]>("languages"),
   switchLanguage: (lang: string) => invoke<ProjectInfo>("switch_language", { lang }),
   removeLanguage: (lang: string) => invoke<void>("remove_language", { lang }),
-  exportLanguages: (format: ExportFormat, dest: string, langs: string[]) =>
-    invoke<[string, { pages: number; originals: number[]; path: string }][]>("export_languages", { format, dest, langs }),
+  exportLanguages: (format: ExportFormat, dest: string, langs: string[], options?: ExportOptions) =>
+    invoke<[string, { pages: number; originals: number[]; path: string }][]>("export_languages", {
+      format,
+      dest,
+      langs,
+      options,
+    }),
   addPages: (inputs: string[]) => invoke<{ pages: number; warnings: string[] }>("add_pages", { inputs }),
   suggestDir: (input: string) => invoke<string>("suggest_dir", { input }),
   pages: () => invoke<PageInfo[]>("pages"),
@@ -230,8 +286,8 @@ export const api = {
   retranslate: (page: number, region: number) => invoke<string>("retranslate", { page, region }),
   plan: (profile: Profile) => invoke<Plan>("plan", { profile }),
   setProjectProfile: (profile: Profile) => invoke<void>("set_project_profile", { profile }),
-  exportProject: (format: ExportFormat, dest: string) =>
-    invoke<{ pages: number; originals: number[]; path: string }>("export_project", { format, dest }),
+  exportProject: (format: ExportFormat, dest: string, options?: ExportOptions) =>
+    invoke<{ pages: number; originals: number[]; path: string }>("export_project", { format, dest, options }),
   glossary: () => invoke<Term[]>("glossary"),
   setGlossary: (terms: Term[]) => invoke<void>("set_glossary", { terms }),
   characters: () => invoke<Character[]>("characters"),
@@ -255,6 +311,12 @@ export function projectFile(folder: string, seq: number, ext = "png", version = 
   const file = `${folder}/${String(seq).padStart(4, "0")}.${ext}`;
   const base = navigator.userAgent.includes("Windows") ? "http://mtl.localhost/" : "mtl://localhost/";
   return `${base}${file}${version ? `?v=${version}` : ""}`;
+}
+
+/** A novel's picture, served by the app's own protocol. */
+export function novelImage(file: string): string {
+  const base = navigator.userAgent.includes("Windows") ? "http://mtl.localhost/" : "mtl://localhost/";
+  return `${base}images/${file}`;
 }
 
 export function pageImage(p: PageInfo): string {

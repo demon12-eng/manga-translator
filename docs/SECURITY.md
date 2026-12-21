@@ -74,6 +74,16 @@ been used to hide crypto miners.
 | Rust and npm after adding the desktop app (736 distinct Rust and npm package versions) | No malicious packages; the same five notices. All npm packages come from registry.npmjs.org with integrity hashes; the only one with an install script (fsevents, macOS only) is not run |
 | Versions | Tauri and npm packages are the newest releases at least a week old, so a freshly hijacked release is not picked up |
 
+### PaddleOCR readers (2026-12-21, branch `linux-macos`)
+
+The four PaddleOCR text readers (`ppocr-*` in the registry) come from the
+official `PaddlePaddle` organisation on Hugging Face, pinned to a commit. Each
+`inference.onnx` was downloaded through the app, matched its pinned SHA-256 and
+passed the ONNX structure check (standard operators only, no external data, no
+embedded programs). The `inference.yml` files hold only the character list and
+preprocessing settings, and are read by a small parser that takes nothing else
+from them.
+
 ### What could not be checked
 
 - Windows Defender is turned off on the development machine and Malwarebytes

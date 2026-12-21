@@ -36,6 +36,7 @@ downloading. Nothing below is shipped with the app.
 | comic-text-and-bubble-detector (ogkalu) | Apache-2.0 |
 | comic-text-detector ONNX (mayocream) | **GPL-3.0** at the source (dmMaze/comic-text-detector), although the download page says Apache-2.0 |
 | manga-ocr ONNX (kha-white, converted by mayocream) | Apache-2.0 |
+| PaddleOCR text readers: PP-OCRv6 small (Chinese, English), PP-OCRv5 Korean, Latin and Cyrillic (PaddlePaddle) | Apache-2.0 |
 | LaMa for manga (ogkalu) | Apache-2.0 |
 | PLaMo 3 Translate 2B / 8B (Preferred Networks) | **PLaMo Community License**: free for personal and other non-commercial use; commercial use has extra terms |
 | Hy-MT2 1.8B / 7B / 30B-A3B (Tencent) | Apache-2.0 |

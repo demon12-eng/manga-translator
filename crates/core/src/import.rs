@@ -34,6 +34,10 @@ fn ext(name: &str) -> String {
     Path::new(name).extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
+pub(crate) fn is_picture(name: &str) -> bool {
+    is_page(name)
+}
+
 fn is_page(name: &str) -> bool {
     let hidden = name.split(['/', '\\']).any(|p| (p.starts_with('.') && p != "." && p != "..") || p == "__MACOSX");
     !hidden && IMAGES.contains(&ext(name).as_str())
@@ -112,7 +116,7 @@ impl Importer<'_> {
 
     /// Opens an archive and lists its files. Names are only used to sort and
     /// look up entries, never as paths on this computer.
-    fn open_zip(&mut self, p: &Path) -> Result<(Zip, Vec<(usize, String)>)> {
+    pub(crate) fn open_zip(&mut self, p: &Path) -> Result<(Zip, Vec<(usize, String)>)> {
         let mut z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(p)?))
             .with_context(|| p.display().to_string())?;
         let mut names = Vec::new();
@@ -308,11 +312,11 @@ impl Importer<'_> {
     }
 }
 
-type Zip = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
+pub(crate) type Zip = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
 
 /// Reads one entry, at most `limit` bytes. The size in the header may be
 /// false, so the read itself is limited.
-fn read_entry(z: &mut Zip, i: usize, name: &str, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn read_entry(z: &mut Zip, i: usize, name: &str, limit: u64) -> Result<Vec<u8>> {
     let e = z.by_index(i).with_context(|| name.to_string())?;
     let mut b = Vec::new();
     e.take(limit + 1).read_to_end(&mut b).with_context(|| name.to_string())?;
@@ -321,26 +325,26 @@ fn read_entry(z: &mut Zip, i: usize, name: &str, limit: u64) -> Result<Vec<u8>> 
 }
 
 /// Text files of a book: its index and its pages' markup.
-const MAX_TEXT: u64 = 8 << 20;
+pub(crate) const MAX_TEXT: u64 = 8 << 20;
 
-fn read_text(z: &mut Zip, index: &HashMap<String, usize>, name: &str) -> Result<String> {
+pub(crate) fn read_text(z: &mut Zip, index: &HashMap<String, usize>, name: &str) -> Result<String> {
     let i = *index.get(name).with_context(|| format!("{name} is missing"))?;
     Ok(String::from_utf8_lossy(&read_entry(z, i, name, MAX_TEXT)?).into_owned())
 }
 
-fn xml(text: &str) -> Result<roxmltree::Document<'_>> {
+pub(crate) fn xml(text: &str) -> Result<roxmltree::Document<'_>> {
     let o = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     Ok(roxmltree::Document::parse_with_options(text, o)?)
 }
 
 /// The folder part of a path inside the book, with its slash.
-fn folder_of(path: &str) -> &str {
+pub(crate) fn folder_of(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..=i])
 }
 
 /// Turns a link found in `folder` into a path inside the book. Links to the
 /// web, inline data and links above the book's top are refused.
-fn resolve(folder: &str, href: &str) -> Option<String> {
+pub(crate) fn resolve(folder: &str, href: &str) -> Option<String> {
     let href = href.trim().split(['#', '?']).next()?;
     if href.is_empty() || href.contains(':') {
         return None;
@@ -363,7 +367,7 @@ fn resolve(folder: &str, href: &str) -> Option<String> {
 
 /// Pictures a page's markup shows, in order: `<img src>` and SVG `<image href>`.
 /// Read as plain text, since book pages are often not strict XML.
-fn pictures_in(markup: &str) -> Vec<String> {
+pub(crate) fn pictures_in(markup: &str) -> Vec<String> {
     let low = markup.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut at = 0;
@@ -388,7 +392,7 @@ fn pictures_in(markup: &str) -> Vec<String> {
     out
 }
 
-fn attr_value(low: &str, orig: &str, attr: &str) -> Option<String> {
+pub(crate) fn attr_value(low: &str, orig: &str, attr: &str) -> Option<String> {
     let mut from = 0;
     while let Some(k) = low[from..].find(attr) {
         let i = from + k;
@@ -410,9 +414,9 @@ fn attr_value(low: &str, orig: &str, attr: &str) -> Option<String> {
     None
 }
 
-/// The book's pictures in reading order: the spine of its package file,
-/// each part either a picture or a page showing pictures.
-fn epub_order(z: &mut Zip, index: &HashMap<String, usize>) -> Result<Vec<String>> {
+/// The book's title and its spine: each part's path and media type, in
+/// reading order.
+pub(crate) fn epub_spine(z: &mut Zip, index: &HashMap<String, usize>) -> Result<(Option<String>, Vec<(String, String)>)> {
     let container = read_text(z, index, "META-INF/container.xml")?;
     let opf_path = xml(&container)?
         .descendants()
@@ -430,14 +434,22 @@ fn epub_order(z: &mut Zip, index: &HashMap<String, usize>) -> Result<Vec<String>
         .collect();
     let spine: Vec<&str> = doc.descendants().filter(|n| n.has_tag_name("itemref")).filter_map(|n| n.attribute("idref")).collect();
     ensure!(!spine.is_empty(), "the package file has no spine");
+    let title = doc.descendants().find(|n| n.tag_name().name() == "title").and_then(|n| n.text()).map(|t| t.trim().to_string());
+    let parts = spine.into_iter().filter_map(|id| manifest.get(id)).map(|(p, k)| (p.clone(), k.to_string())).collect();
+    Ok((title.filter(|t| !t.is_empty()), parts))
+}
+
+/// The book's pictures in reading order: the spine of its package file,
+/// each part either a picture or a page showing pictures.
+fn epub_order(z: &mut Zip, index: &HashMap<String, usize>) -> Result<Vec<String>> {
+    let (_, spine) = epub_spine(z, index)?;
     let mut out = Vec::new();
-    for id in spine {
-        let Some((path, kind)) = manifest.get(id) else { continue };
-        if kind.starts_with("image/") || is_page(path) {
-            out.push(path.clone());
-        } else if index.contains_key(path) {
-            let markup = read_text(z, index, path)?;
-            out.extend(pictures_in(&markup).iter().filter_map(|h| resolve(folder_of(path), h)).filter(|p| is_page(p)));
+    for (path, kind) in spine {
+        if kind.starts_with("image/") || is_page(&path) {
+            out.push(path);
+        } else if index.contains_key(&path) {
+            let markup = read_text(z, index, &path)?;
+            out.extend(pictures_in(&markup).iter().filter_map(|h| resolve(folder_of(&path), h)).filter(|p| is_page(p)));
         }
         ensure!(out.len() <= MAX_PAGES, "the book has more than {MAX_PAGES} pages");
     }
@@ -446,7 +458,7 @@ fn epub_order(z: &mut Zip, index: &HashMap<String, usize>) -> Result<Vec<String>
 
 /// Files the book says are encrypted. Font scrambling also lists fonts here,
 /// which do not matter; a listed page picture means the book has DRM.
-fn epub_locked(z: &mut Zip, index: &HashMap<String, usize>) -> HashSet<String> {
+pub(crate) fn epub_locked(z: &mut Zip, index: &HashMap<String, usize>) -> HashSet<String> {
     let Ok(text) = read_text(z, index, "META-INF/encryption.xml") else { return HashSet::new() };
     let Ok(doc) = xml(&text) else { return HashSet::new() };
     doc.descendants()

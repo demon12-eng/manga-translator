@@ -3,6 +3,7 @@
 mod avif;
 pub mod export;
 pub mod import;
+pub mod novel;
 pub mod order;
 pub mod profile;
 pub mod project;

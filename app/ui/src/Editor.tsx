@@ -256,12 +256,12 @@ export default function Editor({
     }
   }
 
-  async function switchTo(lang: string) {
+  async function switchTo(lang: string, quiet = false) {
     setError(null);
     try {
       const info = await api.switchLanguage(lang);
       onProfile(info.profile);
-      setStatus(`Showing ${langName(lang)}.`);
+      if (!quiet) setStatus(`Showing ${langName(lang)}.`);
     } catch (e) {
       fail(e);
     }
@@ -282,7 +282,7 @@ export default function Editor({
       const ok = await run({}, `${langName(l)} (${i + 1} of ${list.length}): `);
       if (!ok) break;
     }
-    if (project.profile.target_lang !== start || list.length) await switchTo(start);
+    await switchTo(start, true);
   }
 
   const local = project.profile.local_only || project.profile.translate.backend === "llama-server";
@@ -585,8 +585,22 @@ export default function Editor({
   );
 }
 
+/** Screens to fit pages to, as width × height in pixels. */
+const SCREENS: [string, [number, number] | null][] = [
+  ["Original size", null],
+  ["Kindle Paperwhite / Oasis", [1236, 1648]],
+  ["Kindle Scribe", [1860, 2480]],
+  ["Kobo Clara", [1072, 1448]],
+  ["Kobo Libra", [1264, 1680]],
+  ["Kobo Sage / Elipsa", [1440, 1920]],
+  ["reMarkable", [1404, 1872]],
+  ["Phone (1080 wide)", [1080, 2340]],
+  ["Tablet (2048 × 2732)", [2048, 2732]],
+];
+
 const FORMATS: [ExportFormat, string][] = [
   ["cbz", "CBZ comic archive"],
+  ["epub", "EPUB e-book (fixed layout, one page per screen)"],
   ["pdf", "PDF"],
   ["png", "Folder of PNG pictures"],
   ["jpg", "Folder of JPG pictures"],
@@ -608,6 +622,10 @@ function ExportDialog({
 }) {
   const [format, setFormat] = useState<ExportFormat>("cbz");
   const [chosen, setChosen] = useState<string[]>([current]);
+  const [screen, setScreen] = useState(0);
+  const [grey, setGrey] = useState(false);
+  const pictures = format !== "txt" && format !== "json";
+  const options = pictures ? { fit: SCREENS[screen][1], grey, quality: 90 } : undefined;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function go() {
@@ -620,12 +638,12 @@ function ExportDialog({
     setBusy(true);
     try {
       if (chosen.length === 1 && chosen[0] === current) {
-        const r = await api.exportProject(format, dest);
+        const r = await api.exportProject(format, dest, options);
         onDone(
           `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${r.originals.join(", ")} are not translated yet and were exported as they are.` : ""}`,
         );
       } else {
-        const all = await api.exportLanguages(format, dest, chosen);
+        const all = await api.exportLanguages(format, dest, chosen, options);
         const parts = all.map(
           ([l, r]) => `${langName(l)}: ${r.path}${r.originals.length ? ` (${r.originals.length} pages untranslated)` : ""}`,
         );
@@ -648,6 +666,23 @@ function ExportDialog({
             {n}
           </label>
         ))}
+        {pictures && (
+          <div className="form">
+            <span className="muted">Fit pages to</span>
+            <select value={screen} onChange={(e) => setScreen(Number(e.target.value))}>
+              {SCREENS.map(([n], i) => (
+                <option key={n} value={i}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <span className="muted">E-ink</span>
+            <label className="check">
+              <input type="checkbox" checked={grey} onChange={(e) => setGrey(e.target.checked)} />
+              Shades of grey only (smaller files)
+            </label>
+          </div>
+        )}
         {langs.length > 1 && (
           <>
             <h3 style={{ marginBottom: 0 }}>Languages</h3>
@@ -681,7 +716,7 @@ function ExportDialog({
   );
 }
 
-function LanguagesDialog({
+export function LanguagesDialog({
   project,
   langs,
   onClose,
@@ -701,6 +736,12 @@ function LanguagesDialog({
   const [error, setError] = useState<string | null>(null);
   const others = TARGET_LANGS.filter(([c]) => !list.includes(c) && c !== project.profile.source_lang);
   async function remove(l: string) {
+    // One added in this dialog has nothing saved yet.
+    if (!langs.includes(l)) {
+      setList((x) => x.filter((y) => y !== l));
+      setChecked((x) => x.filter((y) => y !== l));
+      return;
+    }
     const ok = await ask(`Remove ${langName(l)} from this project? Its translations and lettered pages are deleted.`, {
       kind: "warning",
       okLabel: "Remove",
@@ -720,8 +761,9 @@ function LanguagesDialog({
       <div className="card modal">
         <h2>Languages</h2>
         <p className="muted small" style={{ margin: 0 }}>
-          Detection, OCR and cleaning are shared. Each language keeps its own translations, glossary and lettered pages,
-          so you can switch between them at any time.
+          {project.kind === "novel"
+            ? "Each language keeps its own translations and glossary, so you can switch between them at any time."
+            : "Detection, OCR and cleaning are shared. Each language keeps its own translations, glossary and lettered pages, so you can switch between them at any time."}
         </p>
         {list.map((l) => (
           <div key={l} className="row">
@@ -776,12 +818,14 @@ function LanguagesDialog({
   );
 }
 
-function ProfileDialog({
+export function ProfileDialog({
   profile,
+  kind: profile_kind = "comic",
   onClose,
   onSaved,
 }: {
   profile: Profile;
+  kind?: "comic" | "novel";
   onClose: () => void;
   onSaved: (p: Profile) => void;
 }) {
@@ -820,7 +864,7 @@ function ProfileDialog({
         <p className="muted small" style={{ margin: 0 }}>
           Changes apply to this project only. Pages whose results depend on a changed setting are marked out of date.
         </p>
-        <ProfileForm value={p} onChange={setP} />
+        <ProfileForm value={p} onChange={setP} novel={profile_kind === "novel"} />
         {error && <div className="error">{error}</div>}
         <div className="row" style={{ justifyContent: "flex-end" }}>
           <button onClick={onClose}>Cancel</button>

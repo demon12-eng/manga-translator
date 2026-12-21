@@ -32,6 +32,30 @@ Migration 2 adds to the design's schema: `page.prepared_path`, `page.strip`
 (slices of one webtoon strip), `page.mask_edited`, `region.bubble`,
 `region_text.review`, and the `setting` and `undo` tables.
 
+Migration 4 adds `lang_text`, `lang_output` and `lang_list`: when the target
+language changes, the translations, lettered pages (`output/` becomes
+`output.<lang>/`) and the glossary of the old language are put aside and those
+of the new one brought back. Detection, OCR and cleaning are shared.
+
+## Book projects (novels)
+
+```text
+My Book project/
+  novel.db   SQLite: chapter, block (paragraph, heading, picture or break,
+             with the source text), trans (one row per block and language,
+             with an `edited` flag), list (glossary and characters per language),
+             setting (the profile)
+  images/    pictures from the book, named by hash
+  logs/      translation requests and replies
+```
+
+`core/src/novel/read.rs` reads EPUB, DOCX, TXT, Markdown and HTML into
+chapters and blocks; `novel/write.rs` writes EPUB 3, DOCX, TXT, Markdown and
+HTML. `Engine::translate_novel` batches paragraphs by a character budget taken
+from the model's context size, sends the previous paragraphs as context, asks
+again once for paragraphs a reply left out, and never replaces an edited
+translation. The prompts are `prompts/novel.system.md` and `novel.user.md`.
+
 ## Runner
 
 `Engine::run` goes stage by stage across all pages:
@@ -69,7 +93,12 @@ inputs.
   same bubble, and side-by-side vertical columns outside bubbles, are joined
   into one region. Panels come from
   a recursive cut along page gutters; regions are read panel by panel.
-- **OCR**: manga-ocr on each region with a small margin; a line more than four
+- **OCR**: the reader depends on the source language (`SOURCE_LANGS` in
+  `core/src/profile.rs`). For other languages than Japanese, PaddleOCR reads
+  each region line by line (`backends/src/vision/paddle.rs`): lines are cut
+  from the ink profile, padded in the background colour, read with CTC
+  decoding and joined (hyphenated words rejoined; no spaces for Chinese).
+  For Japanese: manga-ocr on each region with a small margin; a line more than four
   times as wide as it is high is read in pieces cut between letters. The
   decoder runs on the CPU (it is called once per character with growing
   input). Short kana outside bubbles is a sound effect unless it is lettered
@@ -105,6 +134,9 @@ inputs.
 - Page pictures are served by the `mtl://` protocol (`http://mtl.localhost/` on
   Windows) from the open project's `source`, `prepared`, `masks`, `clean` and
   `output` folders only, and only files named `NNNN.png|jpg|webp|avif`.
+- The home screen asks whether to translate comics or novels and remembers
+  the choice. Book projects open in `NovelEditor`; the backend holds either an
+  open comic project or an open book, never both.
 - The front end (`app/ui/src`): `Home`, `Editor` (thumbnails with stage dots,
   `PageCanvas` with page, mask and box layers, `RegionPanel`, `GlossaryPanel`),
   `Settings` and `ProfileForm`. After an edit the editor re-runs the page at

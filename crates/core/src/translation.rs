@@ -236,6 +236,7 @@ pub fn request(project: &Project, profile: &Profile, book: &Book, group: &[i64])
         page_jpegs,
         keep_honorifics: profile.style.honorifics == Honorifics::Keep,
         temperature: t.temperature,
+        prose: false,
     })
 }
 

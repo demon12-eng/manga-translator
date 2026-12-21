@@ -23,6 +23,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    novel::Novel,
     profile::{Profile, SfxPolicy, TranslateBackend},
     project::{Output, Page, Project, RegionKind, Stage},
     stages,
@@ -58,6 +59,26 @@ pub struct RunOptions {
     pub from: Option<Stage>,
     /// Stop after this stage.
     pub until: Option<Stage>,
+}
+
+/// Progress of a novel's translation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum NovelEvent {
+    Started { total: usize, place: String },
+    Progress { done: usize, total: usize, chapter: i64 },
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NovelSummary {
+    /// Paragraphs translated.
+    pub done: usize,
+    /// Paragraphs the model gave no usable translation for.
+    pub missed: usize,
+    pub cancelled: bool,
+    pub egress: serde_json::Value,
+    /// The last error a request met, if any.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -270,6 +291,7 @@ impl Engine {
     ) -> Result<Summary> {
         let _one = self.busy.lock().await;
         let profile = project.profile()?;
+        profile.check_readable()?;
         profile.validate()?;
         let mut pages = project.pages()?;
         if let Some(ids) = &opt.pages {
@@ -579,6 +601,148 @@ impl Engine {
         Ok(outcome)
     }
 
+    // ---------------------------------------------------------------- novels
+
+    /// Translates a novel's paragraphs into its shown language: those not
+    /// translated yet, or with `redo` every one the user did not type.
+    pub async fn translate_novel(
+        &self,
+        novel: &Novel,
+        chapters: Option<Vec<i64>>,
+        redo: bool,
+        on: &(dyn Fn(NovelEvent) + Send + Sync),
+        cancel: CancellationToken,
+    ) -> Result<NovelSummary> {
+        let _one = self.busy.lock().await;
+        let p = novel.profile()?;
+        let lang = p.target_lang.clone();
+        let all = novel.blocks_in(None, &lang)?;
+        let wanted_chapters: Vec<i64> = novel
+            .chapters()?
+            .into_iter()
+            .map(|c| c.id)
+            .filter(|id| chapters.as_ref().is_none_or(|v| v.contains(id)))
+            .collect();
+        // Requests of whole paragraphs, sized to the model's context.
+        let cjk = matches!(p.source_lang.split('-').next(), Some("ja" | "zh" | "ko"));
+        let budget = (p.translate.context_tokens as usize / if cjk { 6 } else { 3 }).clamp(400, if cjk { 1500 } else { 3000 });
+        let mut batches: Vec<Vec<usize>> = Vec::new();
+        for ch in &wanted_chapters {
+            let mut cur: Vec<usize> = Vec::new();
+            let mut size = 0;
+            for (k, b) in all.iter().enumerate() {
+                if b.chapter_id != *ch || !b.kind.is_text() || b.source.trim().is_empty() {
+                    continue;
+                }
+                if !(b.target.is_empty() || (redo && !b.edited)) {
+                    continue;
+                }
+                let n = b.source.chars().count();
+                if !cur.is_empty() && (size + n > budget || cur.len() >= 40) {
+                    batches.push(std::mem::take(&mut cur));
+                    size = 0;
+                }
+                cur.push(k);
+                size += n;
+            }
+            if !cur.is_empty() {
+                batches.push(cur);
+            }
+        }
+        let total: usize = batches.iter().map(Vec::len).sum();
+        let mut summary = NovelSummary::default();
+        if total == 0 {
+            return Ok(summary);
+        }
+        ensure!(!cancel.is_cancelled(), "Cancelled");
+        let gate = Arc::new(NetGate::for_run(p.local_only));
+        let logs = novel.dir().join("logs");
+        let mut session = Session::open(&p, &self.store, &self.secrets, &self.home, &logs, gate.clone(), &cancel).await?;
+        on(NovelEvent::Started { total, place: session.place.clone() });
+        let nonempty = |t: &&Term| !t.target.trim().is_empty();
+        let glossary: Vec<Term> = novel.glossary()?.iter().filter(nonempty).cloned().collect();
+        let characters: Vec<_> = novel.characters()?.into_iter().filter(|c| !c.target_name.trim().is_empty()).collect();
+        // Translations so far, for context.
+        let mut known: std::collections::HashMap<i64, String> =
+            all.iter().filter(|b| !b.target.is_empty()).map(|b| (b.id, b.target.clone())).collect();
+        let (mut processed, mut restarted, mut i) = (0, false, 0);
+        let result: Result<()> = loop {
+            let Some(batch) = batches.get(i) else { break Ok(()) };
+            if cancel.is_cancelled() {
+                summary.cancelled = true;
+                break Ok(());
+            }
+            let first = batch[0];
+            let context: Vec<(String, String)> = all[..first]
+                .iter()
+                .rev()
+                .filter(|b| b.kind.is_text())
+                .take(8)
+                .filter_map(|b| known.get(&b.id).map(|t| (b.source.clone(), t.clone())))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let request = |ks: &[usize]| mt_backends::translate::TranslateRequest {
+                source_lang: p.source_lang.clone(),
+                target_lang: lang.clone(),
+                lines: ks
+                    .iter()
+                    .map(|&k| mt_backends::translate::Line { id: all[k].id, text: all[k].source.clone(), is_sfx: false })
+                    .collect(),
+                glossary: glossary.clone(),
+                characters: characters.clone(),
+                context: context.clone(),
+                page_jpegs: Vec::new(),
+                keep_honorifics: p.style.honorifics == crate::profile::Honorifics::Keep,
+                temperature: p.translate.temperature,
+                prose: true,
+            };
+            let tr = session.translator();
+            match tr.translate(&request(batch)).await {
+                Ok(mut got) => {
+                    // Paragraphs a reply left out are asked once more on their own.
+                    let missing: Vec<usize> = batch.iter().copied().filter(|&k| !got.contains_key(&all[k].id)).collect();
+                    if !missing.is_empty() && missing.len() < batch.len() && !cancel.is_cancelled() {
+                        if let Ok(more) = tr.translate(&request(&missing)).await {
+                            got.extend(more);
+                        }
+                    }
+                    let items: Vec<(i64, String)> = got.into_iter().collect();
+                    novel.save_translations(&lang, &items)?;
+                    summary.done += items.len();
+                    summary.missed += batch.len() - items.len();
+                    known.extend(items);
+                }
+                Err(e) => {
+                    if cancel.is_cancelled() {
+                        summary.cancelled = true;
+                        break Ok(());
+                    }
+                    if matches!(e, BackendError::Connect { .. }) && !restarted && session.crashed() {
+                        restarted = true;
+                        tracing::warn!("llama-server stopped; restarting it once");
+                        if let Err(e) = session.restart().await {
+                            break Err(e);
+                        }
+                        continue;
+                    }
+                    if e.is_fatal() {
+                        break Err(e.into());
+                    }
+                    summary.missed += batch.len();
+                    summary.error = Some(e.to_string());
+                }
+            }
+            processed += batch.len();
+            on(NovelEvent::Progress { done: processed, total, chapter: all[first].chapter_id });
+            i += 1;
+        };
+        session.close().await;
+        summary.egress = json!(gate.egress());
+        result.map(|_| summary)
+    }
+
     // ------------------------------------------------------ single requests
 
     /// Translates one region again and stores it as an undoable edit.
@@ -746,5 +910,88 @@ mod tests {
         assert_eq!(status(&e, &p, &prof), [OK; 5], "a term the page does not use");
         p.set_glossary(&[term("田中")]).unwrap();
         assert_eq!(status(&e, &p, &prof)[2], OLD);
+    }
+
+    /// A chat server on this computer that "translates" by prefixing, and
+    /// leaves out the first paragraph of the first request.
+    fn fake_server() -> (String, Arc<Mutex<usize>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let count = Arc::new(Mutex::new(0usize));
+        let c = count.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { break };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    r.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let user = v["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+                let system = v["messages"][0]["content"].as_str().unwrap_or_default().to_string();
+                assert!(system.contains("novels"), "the prose prompt is used");
+                let list = &user[user.find("Paragraphs to translate:").unwrap()..];
+                let regions: Vec<serde_json::Value> = serde_json::from_str(&list[list.find('[').unwrap()..]).unwrap();
+                let n = {
+                    let mut n = c.lock().unwrap();
+                    *n += 1;
+                    *n
+                };
+                let out: serde_json::Map<String, serde_json::Value> = regions
+                    .iter()
+                    .skip(usize::from(n == 1))
+                    .map(|r| (r["id"].as_str().unwrap().to_string(), format!("EN {}", r["text"].as_str().unwrap().chars().count()).into()))
+                    .collect();
+                let content = serde_json::Value::Object(out).to_string();
+                let reply = json!({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}).to_string();
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            }
+        });
+        (url, count)
+    }
+
+    #[tokio::test]
+    async fn novels_are_translated_with_missing_paragraphs_asked_again() {
+        use crate::novel::{read, Kind};
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::new(d.path().join("home")).unwrap();
+        let (url, count) = fake_server();
+        let mut prof = Profile::default();
+        prof.translate.backend = TranslateBackend::OpenaiCompat;
+        prof.translate.base_url = Some(url);
+        prof.translate.model = "test".into();
+        let n = Novel::create(&d.path().join("n"), &prof, "").unwrap();
+        n.add(read::Book {
+            chapters: vec![read::Chapter {
+                title: "一".into(),
+                blocks: vec![(Kind::H, "第一章".into()), (Kind::P, "朝だ。".into()), (Kind::Img, "x".into()), (Kind::P, "夜だ。".into())],
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let events = Mutex::new(Vec::new());
+        let s = e
+            .translate_novel(&n, None, false, &|ev| events.lock().unwrap().push(format!("{ev:?}")), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!((s.done, s.missed, s.cancelled), (3, 0, false));
+        assert_eq!(*count.lock().unwrap(), 2, "one request, and one for the paragraph it left out");
+        let b = n.blocks_in(None, "en").unwrap();
+        assert_eq!(b.iter().map(|b| b.target.as_str()).collect::<Vec<_>>(), ["EN 3", "EN 3", "", "EN 3"]);
+        assert!(events.lock().unwrap().iter().any(|e| e.contains("Progress")));
+        // Nothing left to do.
+        let s = e.translate_novel(&n, None, false, &|_| {}, CancellationToken::new()).await.unwrap();
+        assert_eq!(s.done, 0);
     }
 }
