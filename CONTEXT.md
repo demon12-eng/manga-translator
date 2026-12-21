@@ -142,9 +142,10 @@ for llama.cpp).
   merged for 0.1.0).
 - Releases: push a `v*` tag; the **Release** workflow builds every package
   and makes a draft release, which the owner publishes.
-- Steam: app 4994900 (a reused draft), Windows depot 4994901. Store page,
-  images, icons, launch option and depot are set up; the app still has to be
-  switched to free by Valve, published, built with steamcmd and reviewed.
+- Steam: app 4994900 (a reused draft, now Free to Play), Windows depot
+  4994901, Supporter Pack DLC 5937110 (US$2.99). Store page, trailer, depots,
+  WebView2 install step (`scripts/steam/stage.ps1`) and release date
+  (28 Jan 2027) are set; it still needs reviews.
   See `docs/STEAM.md` and `scripts/steam/app_build_4994900.vdf`.
 - Microsoft Store: the owner has a Partner Center account and a reserved app
   name. `scripts\msix.ps1` builds the MSIX (llama-server and PDFium bundled

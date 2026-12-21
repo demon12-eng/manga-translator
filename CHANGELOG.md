@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1 (2026-12-21)
+
+- **Built with PLaMo**: the home screen says so next to the version, as the
+  PLaMo Community License asks of products built with it.
+- **Model downloads** show the model's licence link and say that downloading
+  means agreeing to it.
+- **Steam**: the Steam build installs Microsoft's WebView2 Runtime when the PC
+  lacks it (`scripts\steam\stage.ps1`), as `setup.exe` already does. The
+  Steam build is free, with an optional paid Supporter Pack of wallpapers.
+
 ## 0.1.0 (2026-12-21)
 
 First release: Windows (portable zip and installer), Linux (AppImage, .deb)

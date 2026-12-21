@@ -1,9 +1,11 @@
 "AppBuild"
 {
 	"AppID" "4994900"
-	"Desc" "Ori's Manga Translator 0.1.0 (Windows)"
-	// Paths are relative to this file. Run scripts\release.ps1 first.
-	"ContentRoot" "..\..\release\Manga-Translator-0.1.0-windows-x64\"
+	// steamcmd's -desc gives each build its version (see docs\STEAM.md).
+	"Desc" "Ori's Manga Translator (Windows)"
+	// Paths are relative to this file. Run scripts\release.ps1, then
+	// scripts\steam\stage.ps1, first.
+	"ContentRoot" "..\..\release\steam\"
 	"BuildOutput" "..\..\target-steam\"
 	"Preview" "0"
 	"Depots"
@@ -16,6 +18,8 @@
 				"DepotPath" "."
 				"recursive" "1"
 			}
+			// Installs WebView2 on PCs that lack it.
+			"InstallScript" "installscript.vdf"
 		}
 		// Supporter Pack DLC (app 5937110): wallpapers, installed into
 		// "Supporter Pack Wallpapers" only for people who own the DLC.

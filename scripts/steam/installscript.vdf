@@ -1,0 +1,14 @@
+"InstallScript"
+{
+	"Run Process"
+	{
+		// Microsoft's WebView2 Runtime draws the app's window. Windows 11
+		// always has it; the script installs it only when it is missing.
+		"WebView2Runtime"
+		{
+			"HasRunKey"	"HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\4994900"
+			"Process 1"	"%WinDir%\\System32\\cmd.exe"
+			"Command 1"	"/d /s /c \"\"%INSTALLDIR%\\_CommonRedist\\WebView2\\install-webview2.cmd\"\""
+		}
+	}
+}

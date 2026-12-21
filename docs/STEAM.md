@@ -68,18 +68,29 @@ appears on the app's store page once its own page has passed review.
 ## Uploading a build
 
 Builds go up with `steamcmd` from the Steamworks SDK
-(partner.steamgames.com → Downloads). Sign-in needs your Steam password and
-Steam Guard, so you run it yourself:
+(`sdk\tools\ContentBuilder\builder\steamcmd.exe`). Sign-in needs your Steam
+password and Steam Guard, so you type those yourself:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1
-steamcmd +login <your Steam login> +run_app_build "$PWD\scripts\steam\app_build_4994900.vdf" +quit
+powershell -ExecutionPolicy Bypass -File scripts\steam\stage.ps1
+steamcmd +login <your Steam login> +run_app_build -desc "Ori's Manga Translator 0.1.1" "$PWD\scripts\steam\app_build_4994900.vdf" +quit
 ```
 
-The script uploads `release\Manga-Translator-0.1.0-windows-x64\` to the app's
-depot and `release\supporter-pack\` to the Supporter Pack depot. The app files are the same
-files as the portable zip, Visual C++ runtime included, so no Steam redist is
-needed). Logs go to `target-steam\`. Then, in Steamworks → SteamPipe →
-Builds, set the new build live on `default`.
+`stage.ps1` builds `release\steam\`: the portable zip's files (Visual C++
+runtime included, so Steam installs no redistributables) plus a WebView2
+install step. The build uploads it to the app's depot and
+`release\supporter-pack\` to the Supporter Pack depot. Logs go to
+`target-steam\`. Then, in Steamworks → SteamPipe → Builds, set the new build
+live on `default`.
 
-Update the version in the `.vdf` paths and description for each release.
+### WebView2
+
+Microsoft's WebView2 Runtime draws the app's window. Windows 11 always has it
+and nearly every Windows 10 PC does; the installer (`setup.exe`) adds it when
+missing, and so does Steam: `installscript.vdf` runs
+`_CommonRedist\WebView2\install-webview2.cmd` once per install. The script
+checks Microsoft's registry key for the runtime and only runs Microsoft's
+bootstrapper (`MicrosoftEdgeWebview2Setup.exe /silent /install`, downloaded and
+signature-checked by `stage.ps1`) when it is missing. If that fails, for
+example offline, Steam tries again at the next launch.
