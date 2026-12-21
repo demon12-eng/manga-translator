@@ -92,7 +92,9 @@ inputs.
   it; a bubble with masked lettering but no text box gets one. Boxes in the
   same bubble, and side-by-side vertical columns outside bubbles, are joined
   into one region. Panels come from
-  a recursive cut along page gutters; regions are read panel by panel.
+  a recursive cut along page gutters, straight first, then slanted up to a
+  fifth of the length they cross (`core/src/order.rs`); regions are read
+  panel by panel.
 - **OCR**: the reader depends on the source language (`SOURCE_LANGS` in
   `core/src/profile.rs`). For other languages than Japanese, PaddleOCR reads
   each region line by line (`backends/src/vision/paddle.rs`): lines are cut

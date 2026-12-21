@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -11,6 +11,8 @@ import {
   STAGE_NAMES,
   STAGES,
   type ExportFormat,
+  type ExportOptions,
+  type ExportPages,
   type PageInfo,
   type Plan,
   type Profile,
@@ -45,6 +47,9 @@ export default function Editor({
 }) {
   const [pages, setPages] = useState<PageInfo[]>([]);
   const [pageId, setPageId] = useState<number | null>(null);
+  // Pages picked with Ctrl or Shift, in page order; the shown page is always one of them.
+  const [picked, setPicked] = useState<number[]>([]);
+  const anchor = useRef<number | null>(null);
   const [regions, setRegions] = useState<Region[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [layer, setLayer] = useState<Layer | null>(null);
@@ -71,6 +76,7 @@ export default function Editor({
     const p = await api.pages();
     setPages(p);
     setPageId((cur) => cur ?? p[0]?.id ?? null);
+    setPicked((cur) => cur.filter((id) => p.some((x) => x.id === id)));
     return p;
   }, []);
   const loadRegions = useCallback(async (id: number | null) => {
@@ -117,6 +123,47 @@ export default function Editor({
       un.then((f) => f());
     };
   }, []);
+
+  /** The pages "This page" acts on: the picked ones, or the one shown. */
+  const chosen = useMemo(() => {
+    const ids = picked.length ? picked : pageId != null ? [pageId] : [];
+    return pages.filter((p) => ids.includes(p.id)).map((p) => p.id);
+  }, [picked, pageId, pages]);
+  const seqs = useMemo(
+    () => ranges(pages.filter((p) => chosen.includes(p.id)).map((p) => p.seq)),
+    [chosen, pages],
+  );
+
+  /** Click shows a page; Ctrl adds or removes it, Shift picks every page from the last one clicked. */
+  function pick(id: number, e: MouseEvent) {
+    const multi = e.ctrlKey || e.metaKey;
+    if (e.shiftKey && anchor.current != null) {
+      const a = pages.findIndex((p) => p.id === anchor.current);
+      const b = pages.findIndex((p) => p.id === id);
+      if (a >= 0 && b >= 0) {
+        const run = pages.slice(Math.min(a, b), Math.max(a, b) + 1).map((p) => p.id);
+        setPicked((cur) => (multi ? [...new Set([...cur, ...run])] : run));
+        setPageId(id);
+        return;
+      }
+    }
+    anchor.current = id;
+    if (multi) {
+      const cur = chosen;
+      if (cur.includes(id)) {
+        if (cur.length === 1) return;
+        const rest = cur.filter((x) => x !== id);
+        setPicked(rest);
+        if (id === pageId) setPageId(rest[rest.length - 1]);
+      } else {
+        setPicked([...cur, id]);
+        setPageId(id);
+      }
+      return;
+    }
+    setPicked([]);
+    setPageId(id);
+  }
 
   /** Runs the pipeline; true if it finished without being stopped. */
   async function run(
@@ -331,14 +378,18 @@ export default function Editor({
             <button className="primary" disabled={!pages.length} onClick={() => run()}>
               Translate all
             </button>
-            <button disabled={!page} onClick={() => run({ pages: [page!.id] })}>
-              This page
+            <button
+              disabled={!page}
+              title={chosen.length > 1 ? `Pages ${seqs}` : undefined}
+              onClick={() => run({ pages: chosen })}
+            >
+              {chosen.length > 1 ? `These ${chosen.length} pages` : "This page"}
             </button>
             <select
               value=""
               disabled={!page}
-              title="Redo a step and everything after it, for this page"
-              onChange={(e) => run({ pages: [page!.id], from: e.target.value as Stage })}
+              title={`Redo a step and everything after it, for ${chosen.length > 1 ? `pages ${seqs}` : "this page"}`}
+              onChange={(e) => run({ pages: chosen, from: e.target.value as Stage })}
             >
               <option value="">Redo from…</option>
               {STAGES.map((s) => (
@@ -360,7 +411,12 @@ export default function Editor({
       <div className="editor">
         <div className="thumbs">
           {pages.map((p) => (
-            <div key={p.id} className={`thumb ${p.id === pageId ? "on" : ""}`} onClick={() => setPageId(p.id)}>
+            <div
+              key={p.id}
+              className={`thumb ${p.id === pageId ? "on" : ""} ${chosen.length > 1 && chosen.includes(p.id) ? "picked" : ""}`}
+              title="Ctrl+click to pick more pages, Shift+click to pick a run of pages"
+              onClick={(e) => pick(p.id, e)}
+            >
               <img
                 loading="lazy"
                 src={p.status[4] === "ok" ? projectFile("output", p.seq, "png", p.version) : pageImage(p)}
@@ -555,6 +611,7 @@ export default function Editor({
       </div>
       {dialog === "export" && (
         <ExportDialog
+          picked={chosen.length > 1 ? seqs : ""}
           langs={langs}
           current={project.profile.target_lang}
           onClose={() => setDialog(null)}
@@ -609,12 +666,30 @@ const FORMATS: [ExportFormat, string][] = [
   ["json", "Script as JSON"],
 ];
 
+/** Page numbers as short ranges: 1, 2, 3, 5 → "1-3, 5". */
+function ranges(nums: number[]): string {
+  const s = [...new Set(nums)].sort((a, b) => a - b);
+  const out: string[] = [];
+  for (let i = 0; i < s.length; ) {
+    let j = i;
+    while (j + 1 < s.length && s[j + 1] === s[j] + 1) j++;
+    out.push(j > i ? `${s[i]}-${s[j]}` : `${s[i]}`);
+    i = j + 1;
+  }
+  return out.join(", ");
+}
+
+type PageChoice = "all" | "translated" | "range";
+
 function ExportDialog({
+  picked,
   langs,
   current,
   onClose,
   onDone,
 }: {
+  /** The pages picked in the editor, as ranges, if more than one. */
+  picked: string;
   langs: string[];
   current: string;
   onClose: () => void;
@@ -624,8 +699,13 @@ function ExportDialog({
   const [chosen, setChosen] = useState<string[]>([current]);
   const [screen, setScreen] = useState(0);
   const [grey, setGrey] = useState(false);
+  const [which, setWhich] = useState<PageChoice>(picked ? "range" : "all");
+  const [range, setRange] = useState(picked);
+  const pages: ExportPages = which === "range" ? { range } : which;
   const pictures = format !== "txt" && format !== "json";
-  const options = pictures ? { fit: SCREENS[screen][1], grey, quality: 90 } : undefined;
+  const options: ExportOptions = pictures
+    ? { fit: SCREENS[screen][1], grey, quality: 90, pages }
+    : { fit: null, grey: false, quality: 90, pages };
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function go() {
@@ -640,7 +720,7 @@ function ExportDialog({
       if (chosen.length === 1 && chosen[0] === current) {
         const r = await api.exportProject(format, dest, options);
         onDone(
-          `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${r.originals.join(", ")} are not translated yet and were exported as they are.` : ""}`,
+          `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${ranges(r.originals)} are not translated yet and were exported as they are.` : ""}`,
         );
       } else {
         const all = await api.exportLanguages(format, dest, chosen, options);
@@ -666,6 +746,32 @@ function ExportDialog({
             {n}
           </label>
         ))}
+        <div className="form">
+          <span className="muted">Pages</span>
+          <div className="col">
+            <label className="check">
+              <input type="radio" checked={which === "all"} onChange={() => setWhich("all")} />
+              All pages
+            </label>
+            <label className="check">
+              <input type="radio" checked={which === "translated"} onChange={() => setWhich("translated")} />
+              Translated pages only
+            </label>
+            <label className="check">
+              <input type="radio" checked={which === "range"} onChange={() => setWhich("range")} />
+              <input
+                type="text"
+                placeholder="e.g. 1-5, 8, 11-13"
+                value={range}
+                onFocus={() => setWhich("range")}
+                onChange={(e) => setRange(e.target.value)}
+              />
+            </label>
+            {which !== "all" && (
+              <span className="muted small">Files keep their page numbers, so pages 5 and 7 export as 0005 and 0007.</span>
+            )}
+          </div>
+        </div>
         {pictures && (
           <div className="form">
             <span className="muted">Fit pages to</span>
@@ -707,7 +813,11 @@ function ExportDialog({
         {error && <div className="error">{error}</div>}
         <div className="row" style={{ justifyContent: "flex-end" }}>
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={busy || !chosen.length} onClick={go}>
+          <button
+            className="primary"
+            disabled={busy || !chosen.length || (which === "range" && !range.trim())}
+            onClick={go}
+          >
             {busy ? "Exporting…" : "Choose where…"}
           </button>
         </div>

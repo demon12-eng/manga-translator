@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### 2026-12-21: page choice and slanted gutters (branch `linux-macos`)
+
+- **Pick several pages**: `Ctrl`+click adds or removes a page, `Shift`+click
+  picks a run; **These N pages** and **Redo from…** act on all of them.
+- **Export some pages**: all pages, translated pages only, or numbers as in a
+  print dialog (`2, 4, 6, 10-12`; the picked pages are filled in). Exported
+  files keep their page numbers. Command line: `--pages`.
+- **Reading order follows slanted gutters**: panels split by a slanted gutter
+  (common in manga) were read as one panel, which could put a bubble from a
+  tall right-hand panel after the panels to its left. Applies to pages
+  detected from now on; existing pages keep their order unless detection is
+  redone.
+
 ### 2026-12-21: novels, any language, several languages (branch `linux-macos`)
 
 - **Home screen** asks what to translate: manga and comics, or novels and

@@ -327,6 +327,12 @@ table.grid th {
 .thumb.on {
   border-color: var(--accent);
 }
+.thumb.picked {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel-2));
+}
+.thumb.picked:not(.on) {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
 .thumb img {
   width: 100%;
   display: block;

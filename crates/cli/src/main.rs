@@ -84,6 +84,9 @@ enum Cmd {
         /// Shades of grey only, for e-ink screens.
         #[arg(long)]
         grey: bool,
+        /// Pages to export: all, translated, or numbers such as "2,4,6,10-12".
+        #[arg(long, default_value = "all")]
+        pages: String,
         /// JPEG quality, 1 to 100.
         #[arg(long, default_value_t = 92)]
         quality: u8,
@@ -266,7 +269,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             add_pages(&engine, &p, &inputs, &cancel)?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Export { project, format, out, force, fit, grey, quality } => {
+        Cmd::Export { project, format, out, force, fit, grey, quality, pages } => {
             let fit = match fit {
                 Some(s) => {
                     let (w, h) = s.split_once(['x', 'X']).context("--fit takes WIDTHxHEIGHT, such as 1264x1680")?;
@@ -274,7 +277,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
                 }
                 None => None,
             };
-            let opts = export::Options { fit, grey, quality };
+            let opts = export::Options { fit, grey, quality, pages: export::Pages::parse(&pages) };
             write_export(&Project::open(&project)?, format, out, force, &opts)?;
             Ok(ExitCode::SUCCESS)
         }

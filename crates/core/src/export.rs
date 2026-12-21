@@ -50,12 +50,66 @@ pub struct Options {
     pub grey: bool,
     /// JPEG quality, 1 to 100.
     pub quality: u8,
+    /// Which pages to export.
+    pub pages: Pages,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { fit: None, grey: false, quality: 92 }
+        Self { fit: None, grey: false, quality: 92, pages: Pages::All }
     }
+}
+
+/// Which pages an export takes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pages {
+    #[default]
+    All,
+    /// Only pages whose lettering is done.
+    Translated,
+    /// Page numbers as in a print dialog: "1-5, 8, 11-13".
+    Range(String),
+}
+
+impl Pages {
+    /// Reads "all", "translated" or a page range.
+    pub fn parse(s: &str) -> Pages {
+        match s.trim().to_lowercase().as_str() {
+            "" | "all" => Pages::All,
+            "translated" => Pages::Translated,
+            _ => Pages::Range(s.into()),
+        }
+    }
+}
+
+/// Page numbers from "1-5, 8, 11-13" (commas, semicolons or spaces between
+/// parts; a dash or en dash in ranges), in order, without repeats.
+pub fn parse_range(spec: &str, last: i64) -> Result<Vec<i64>> {
+    let mut out = std::collections::BTreeSet::new();
+    let spec = spec.replace(['\u{2013}', '\u{2014}', '~'], "-");
+    let spec = spec.split('-').map(str::trim).collect::<Vec<_>>().join("-");
+    for part in spec.split([',', ';', ' ']).map(str::trim).filter(|s| !s.is_empty()) {
+        let num = |s: &str| -> Result<i64> {
+            s.parse::<i64>().map_err(|_| anyhow::anyhow!("\"{part}\" is not a page number or range such as 3-7."))
+        };
+        let (a, z) = match part.split_once('-') {
+            Some((a, "")) => (num(a)?, last),
+            Some(("", z)) => (1, num(z)?),
+            Some((a, z)) => (num(a)?, num(z)?),
+            None => (num(part)?, num(part)?),
+        };
+        ensure!(a >= 1 && a <= z, "\"{part}\" is not a page range from a lower to a higher page.");
+        ensure!(z <= last, "Page {z} does not exist: the last page is {last}.");
+        out.extend(a..=z);
+    }
+    ensure!(!out.is_empty(), "Enter the pages to export, such as 1-5, 8, 11-13.");
+    Ok(out.into_iter().collect())
+}
+
+/// Whether the page's lettering is done.
+fn translated(p: &Project, pg: &Page) -> Result<bool> {
+    Ok(p.output(pg.id, Stage::Typeset)?.is_some_and(|o| o.status == "ok") && p.file("output", pg).is_file())
 }
 
 impl Options {
@@ -99,7 +153,7 @@ fn load(p: &Project, group: &[Page], originals: &mut Vec<i64>) -> Result<RgbImag
     let mut parts = Vec::new();
     for pg in group {
         let out = p.file("output", pg);
-        let ready = p.output(pg.id, Stage::Typeset)?.is_some_and(|o| o.status == "ok") && out.is_file();
+        let ready = translated(p, pg)?;
         if !ready {
             originals.push(pg.seq);
         }
@@ -123,16 +177,41 @@ pub fn export(p: &Project, format: Format, dest: &Path, on: &mut dyn FnMut(usize
 }
 
 pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on: &mut dyn FnMut(usize)) -> Result<Report> {
-    let pages = p.pages()?;
-    ensure!(!pages.is_empty(), "The project has no pages.");
+    let all = p.pages()?;
+    ensure!(!all.is_empty(), "The project has no pages.");
+    // A strip's slices go together: it is taken if any slice is chosen, or,
+    // for translated pages, if every slice is done.
+    let wanted: Vec<i64> = match &opts.pages {
+        Pages::All => Vec::new(),
+        Pages::Translated => Vec::new(),
+        Pages::Range(s) => parse_range(s, all.iter().map(|pg| pg.seq).max().unwrap_or(1))?,
+    };
+    let mut groups: Vec<&[Page]> = Vec::new();
+    for g in all.chunk_by(|a, b| a.strip.is_some() && a.strip == b.strip) {
+        let keep = match &opts.pages {
+            Pages::All => true,
+            Pages::Translated => g.iter().map(|pg| translated(p, pg)).collect::<Result<Vec<_>>>()?.into_iter().all(|t| t),
+            Pages::Range(_) => g.iter().any(|pg| wanted.binary_search(&pg.seq).is_ok()),
+        };
+        if keep {
+            groups.push(g);
+        }
+    }
+    ensure!(
+        !groups.is_empty(),
+        "{}",
+        if opts.pages == Pages::Translated { "No page is translated yet." } else { "No page matches." }
+    );
+    let some = opts.pages != Pages::All;
     let mut originals = Vec::new();
     if matches!(format, Format::Json | Format::Txt) {
+        let pages: Vec<Page> = groups.iter().flat_map(|g| g.iter().cloned()).collect();
         let s = if format == Format::Json { script_json(p, &pages)? } else { script_text(p, &pages)? };
         util::write_atomic(dest, s.as_bytes())?;
         return Ok(Report { pages: pages.len(), originals, path: dest.into() });
     }
-    let groups: Vec<&[Page]> = pages.chunk_by(|a, b| a.strip.is_some() && a.strip == b.strip).collect();
-    let name = |i: usize, e: &str| format!("{:04}.{e}", i + 1);
+    // A selection keeps the page numbers in file names, so 5, 7 and 9 stay 0005, 0007, 0009.
+    let name = |i: usize, e: &str| format!("{:04}.{e}", if some { groups[i][0].seq as usize } else { i + 1 });
     match format {
         Format::Cbz => {
             let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -369,6 +448,7 @@ mod tests {
 
     use super::*;
     use crate::profile::Profile;
+    use crate::project::Output;
 
     #[test]
     fn comic_epubs_and_e_reader_pages() {
@@ -380,7 +460,7 @@ mod tests {
             util::save_png(&p.dir().join(&rel), &image::DynamicImage::ImageRgb8(img)).unwrap();
             p.add_page("source/x.png", Some(&rel), (w, h), "x", None).unwrap();
         }
-        let opts = Options { fit: Some((400, 500)), grey: true, quality: 80 };
+        let opts = Options { fit: Some((400, 500)), grey: true, quality: 80, ..Options::default() };
         let out = d.path().join("j");
         export_with(&p, Format::Jpg, &out, &opts, &mut |_| {}).unwrap();
         let a = util::load_rgb(&out.join("0001.jpg")).unwrap();
@@ -402,6 +482,73 @@ mod tests {
         let p2 = Project::create(&d.path().join("p2"), &Profile::default()).unwrap();
         let r = crate::import::import(&p2, &[e], None, &Default::default(), &mut |_| {}).unwrap();
         assert_eq!(r.pages, 2);
+    }
+
+    #[test]
+    fn page_ranges_read_like_a_print_dialog() {
+        assert_eq!(parse_range("2, 4, 6, 10-12", 31).unwrap(), [2, 4, 6, 10, 11, 12]);
+        assert_eq!(parse_range("10 – 12;3 3", 31).unwrap(), [3, 10, 11, 12]);
+        assert_eq!(parse_range("29-", 31).unwrap(), [29, 30, 31]);
+        assert_eq!(parse_range("-2", 31).unwrap(), [1, 2]);
+        for bad in ["", "x", "5-3", "0", "40", "2-40", "1.5"] {
+            assert!(parse_range(bad, 31).is_err(), "{bad}");
+        }
+        assert_eq!(Pages::parse(" Translated "), Pages::Translated);
+        assert_eq!(Pages::parse(""), Pages::All);
+        assert_eq!(Pages::parse("1-3"), Pages::Range("1-3".into()));
+        // As the app sends them.
+        let o: Options = serde_json::from_str(r#"{"fit":null,"grey":false,"quality":90,"pages":{"range":"5, 9-12"}}"#).unwrap();
+        assert_eq!(o.pages, Pages::Range("5, 9-12".into()));
+        let o: Options = serde_json::from_str(r#"{"pages":"translated"}"#).unwrap();
+        assert_eq!((o.pages, o.quality), (Pages::Translated, 92));
+    }
+
+    #[test]
+    fn only_chosen_or_translated_pages_are_exported() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Project::create(&d.path().join("p"), &Profile::default()).unwrap();
+        for i in 0..9 {
+            let rel = format!("prepared/{:04}.png", i + 1);
+            let img = RgbImage::from_pixel(40, 60, Rgb([i as u8 * 20; 3]));
+            util::save_png(&p.dir().join(&rel), &image::DynamicImage::ImageRgb8(img)).unwrap();
+            p.add_page("source/x.png", Some(&rel), (40, 60), "x", None).unwrap();
+        }
+        // Pages 5 and 7 are lettered.
+        for pg in p.pages().unwrap().iter().filter(|pg| [5, 7].contains(&pg.seq)) {
+            let img = RgbImage::from_pixel(40, 60, Rgb([250; 3]));
+            util::save_png(&p.file("output", pg), &image::DynamicImage::ImageRgb8(img)).unwrap();
+            let ok = Output {
+                input_hash: "h".into(),
+                model_id: "m".into(),
+                status: "ok".into(),
+                error: None,
+                finished_at: "now".into(),
+            };
+            p.set_output(pg.id, Stage::Typeset, &ok).unwrap();
+        }
+        let run = |pages: Pages, f: Format, name: &str| {
+            export_with(&p, f, &d.path().join(name), &Options { pages, ..Options::default() }, &mut |_| {})
+        };
+        let r = run(Pages::Translated, Format::Png, "t").unwrap();
+        assert_eq!((r.pages, r.originals.len()), (2, 0));
+        let mut names: Vec<String> =
+            std::fs::read_dir(d.path().join("t")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["0005.png", "0007.png"]);
+        assert_eq!(util::load_rgb(&d.path().join("t/0005.png")).unwrap().get_pixel(1, 1)[0], 250);
+
+        let r = run(Pages::Range("2, 7-8".into()), Format::Cbz, "r.cbz").unwrap();
+        assert_eq!((r.pages, r.originals), (3, vec![2, 8]));
+        let z = zip::ZipArchive::new(std::fs::File::open(d.path().join("r.cbz")).unwrap()).unwrap();
+        let mut names: Vec<String> = z.file_names().map(|n| n.unwrap().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["0002.jpg", "0007.jpg", "0008.jpg"]);
+
+        // Everything still exports as before, numbered from 1.
+        assert_eq!(run(Pages::All, Format::Cbz, "a.cbz").unwrap().pages, 9);
+        assert!(run(Pages::Range("12".into()), Format::Cbz, "x.cbz").is_err());
+        let s = run(Pages::Range("5".into()), Format::Json, "s.json").unwrap();
+        assert_eq!(s.pages, 1);
     }
 
     #[test]

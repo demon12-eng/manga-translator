@@ -178,10 +178,14 @@ export type RunEvent =
   | { type: "stage-finished"; stage: Stage }
   | { type: "finished"; failed: number; cancelled: boolean };
 export type ExportFormat = "png" | "jpg" | "webp" | "cbz" | "pdf" | "epub" | "json" | "txt";
+/** Which pages an export takes; a range reads like a print dialog: "1-5, 8, 11-13". */
+export type ExportPages = "all" | "translated" | { range: string };
+
 export interface ExportOptions {
   fit: [number, number] | null;
   grey: boolean;
   quality: number;
+  pages?: ExportPages;
 }
 
 /** Languages pages can be read in (each has an OCR model). */

@@ -70,6 +70,9 @@ for llama.cpp).
 - Korean and Chinese lettering on Linux needs system CJK fonts
   (`fonts-noto-cjk`); only Noto Sans JP is bundled.
 - Word export carries no pictures.
+- Slanted-gutter reading order: tested on a drawn layout (the standard manga
+  reading guide: tall right panel, two stacked, a row of two, one wide), not
+  yet on real pages.
 
 - Cloud backends (Anthropic, Gemini, OpenAI-compatible): no API key was used.
   The request formats follow the providers' current documentation and have unit tests.
@@ -115,6 +118,9 @@ for llama.cpp).
 - **reCBZ** (GPL-3.0) was reviewed: its EPUB and e-reader ideas were added,
   no code was taken. Its other features (format conversion, page
   repacking) the app already has.
+- **Reading order version.** The slanted-gutter change did not raise the
+  detect stage's version, so existing projects are not re-detected (and
+  re-translated) by it.
 - **Not in v1:** cloud OCR cloud OCR and
   inpainting, Gemma 4 31B and Index-Translate in the registry (not yet checked).
 - **Data folder.** `~/.manga-translator` (override with `MTL_HOME`): models,
@@ -135,6 +141,9 @@ for llama.cpp).
 - Linux and macOS work happens on the `linux-macos` branch until it is tested.
 - Windows downloads come from the **Release** workflow (Actions tab).
 - The app may later be offered free on Steam; nothing is done for that yet.
+- Microsoft Store: the owner has a Partner Center account and a reserved app
+  name. Plan: an MSIX package submitted there (the Store signs it), once the
+  branch is ready. Not started.
 
 ## Conventions
 

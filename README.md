@@ -46,6 +46,8 @@ The app is `target\release\manga-translator.exe`. Drop pages, a folder, a PDF or
 a CBZ/CBR/EPUB on the home screen, pick a profile and press **Translate all**. In the
 editor you can:
 
+- pick several pages with `Ctrl`+click (or a run of pages with `Shift`+click)
+  and translate or redo just those;
 - switch between the original, cleaned and translated page;
 - fix the Japanese or the translation of any bubble (the page is re-lettered at once);
 - move, resize, draw (`R`) or delete boxes, and drag rows to change the reading order;
@@ -58,7 +60,8 @@ editor you can:
   (cleaning is shared, so only translation and lettering run again);
 - export to CBZ, PDF, a fixed-layout EPUB, a folder of pictures or the script,
   one language or several at once, optionally resized and in greyscale for an
-  e-reader.
+  e-reader; all pages, only the translated ones, or pages typed as in a print
+  dialog (`2, 4, 6, 10-12`).
 
 ### Novels and light novels
 
@@ -143,7 +146,7 @@ Other commands:
 | --- | --- |
 | `mtl status <project>` | Which stage is done, out of date or failed for each page, and what needs a look |
 | `mtl run <project> --from translate` | Redo translation and what follows |
-| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader |
+| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages |
 | `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
 | `mtl models list` | Also `download`, `verify`, `delete` |
 | `mtl profiles` | List profiles; `mtl profiles "<name>"` prints one as TOML |
