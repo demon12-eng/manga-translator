@@ -81,6 +81,25 @@ GitHub Actions runs the same script: start **Release** from the Actions tab
 to get both files as downloads, or push a tag such as `v0.1.0` to also get a
 draft release. **CI** runs the tests and builds on every push.
 
+### Linux and macOS
+
+Work in progress on the `linux-macos` branch; the **Release** workflow there
+builds an AppImage and a `.deb` for Linux (x86-64; Ubuntu 24.04, Debian 13,
+Fedora 40 or newer, since the bundled ONNX Runtime needs glibc 2.38) and a
+`.dmg` for macOS (Apple Silicon, macOS 12 or newer).
+
+- Building on Linux needs the WebKitGTK development packages:
+  `sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`.
+- Speed: translation runs on the GPU through llama.cpp (Vulkan on Linux, Metal
+  on macOS). Detection, reading and cleaning use CoreML on macOS; on Linux
+  they use the processor, or CUDA on NVIDIA cards in a build made with
+  `--features cuda`.
+- API keys go to the macOS Keychain, or on Linux to GNOME Keyring or KWallet.
+  Without either, use `env:` or `file:` key references.
+- The macOS app is not signed by an Apple developer account, so macOS refuses
+  to open it at first. Open it once with right-click → **Open**, or run
+  `xattr -dr com.apple.quarantine "/Applications/Manga Translator.app"`.
+
 ## Quick start (command line)
 
 The command line alone needs Rust 1.88 or newer (and the Visual Studio C++

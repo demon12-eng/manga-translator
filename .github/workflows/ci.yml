@@ -37,12 +37,12 @@ jobs:
       - name: Desktop app compiles
         run: cargo check -p manga-translator
 
-  # Linux is built on the oldest supported Ubuntu, so it runs on newer ones.
+  # Linux: the prebuilt ONNX Runtime needs glibc 2.38 and GCC 13 libraries, so Ubuntu 24.04 or newer.
   unix:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15]
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

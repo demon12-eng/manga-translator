@@ -13,7 +13,7 @@ this file with every push.
 | Models and registry (`crates/models`) | Done: pinned registry, downloader, hash and structure checks. |
 | CLI (`mtl`) | Done. |
 | Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. Portable zip and NSIS installer from `scripts/release.ps1`. |
-| macOS and Linux | Builds are planned for; nothing has been run there. |
+| macOS and Linux | Branch `linux-macos`: packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
 
 ### Verified on the development machine
 

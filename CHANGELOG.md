@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### 2026-12-21: Linux and macOS (branch `linux-macos`)
+
+- The app ends its translation servers when it exits, and the next start ends
+  servers left behind by a crash (only if their process still runs the same
+  program). Windows already did both through a job object.
+- Linux key errors explain the `env:` and `file:` alternatives when no
+  keychain service is running.
+- Packages: AppImage and `.deb` on Linux, `.dmg` on macOS (ad-hoc signed);
+  CI tests on Ubuntu 24.04 and macOS 15 as well as Windows. Linux needs
+  glibc 2.38 or newer: the prebuilt ONNX Runtime does not link on Ubuntu 22.04.
+
 ### 2026-12-21: release build
 
 - `scripts/release.ps1` builds a portable zip and an installer. Both carry
