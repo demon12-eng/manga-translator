@@ -562,3 +562,80 @@ textarea.para-tgt.edited {
   max-height: 320px;
   border-radius: 4px;
 }
+
+/* Reader mode */
+.reader {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #0b0c0f;
+}
+.reader.quiet {
+  cursor: none;
+}
+.reader-page {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  user-select: none;
+}
+.reader-page img {
+  max-width: 100vw;
+  max-height: 100vh;
+  object-fit: contain;
+}
+.reader-page img.preload {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.reader-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  user-select: none;
+}
+.reader-scroll img {
+  display: block;
+  height: auto;
+  flex: none;
+}
+.reader-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: linear-gradient(#000c, #0000);
+  transition: opacity 0.3s;
+}
+.reader-bar .grow {
+  flex: 1;
+}
+.reader-hint {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #000a;
+  color: var(--muted);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+.reader.quiet .reader-bar,
+.reader.quiet .reader-hint {
+  opacity: 0;
+  pointer-events: none;
+}

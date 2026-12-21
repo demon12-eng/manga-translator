@@ -46,6 +46,13 @@ The app is `target\release\manga-translator.exe`. Drop pages, a folder, a PDF or
 a CBZ/CBR/EPUB on the home screen, pick a profile and press **Translate all**. In the
 editor you can:
 
+- move between pages with the arrow keys: `↑` `↓` go up and down the page
+  list, and `←` `→` follow the reading order (in a right-to-left manga, `←` is
+  the next page);
+- **Read** the pages full screen, as a reader sees them: one page at a time, or
+  one under another (**Scroll view**, the default for webtoons). Arrow keys,
+  `Space` or a click on either side turn pages; `V` switches view, `F` full
+  screen, `Esc` goes back to the editor at the page you reached;
 - pick several pages with `Ctrl`+click (or a run of pages with `Shift`+click)
   and translate or redo just those;
 - stop at any time, or close the app, and continue later: **Translate all**

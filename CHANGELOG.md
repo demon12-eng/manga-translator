@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Reader mode**: **Read** shows the pages full screen as a reader sees them,
+  one page at a time or as one long scroll (the default for webtoons). Lettered
+  pages are shown where they exist, the original otherwise, and the page's
+  state is shown at the top. Arrow keys, `Space`, `Home`/`End` or a click on
+  either side turn pages; `V` switches view, `F` full screen, `+`/`-` the
+  scroll width, `Esc` returns to the editor at the page you reached.
+- **Arrow keys in the editor**: `↑`/`↓` move through the page list, `←`/`→`
+  follow the reading order (right-to-left manga: `←` is the next page). Arrows
+  in a menu or text field are left alone. The page list scrolls to keep the
+  page shown in view.
+
 ## 0.1.1 (2026-12-21)
 
 - **Built with PLaMo**: the home screen says so next to the version, as the

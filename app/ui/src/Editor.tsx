@@ -25,6 +25,7 @@ import PageCanvas, { type CanvasHandle, type Tool } from "./PageCanvas";
 import RegionPanel from "./RegionPanel";
 import GlossaryPanel from "./GlossaryPanel";
 import ProfileForm from "./ProfileForm";
+import Reader from "./Reader";
 
 type Layer = "original" | "clean" | "output";
 interface Progress {
@@ -66,6 +67,7 @@ export default function Editor({
   const [plan, setPlan] = useState<Plan | null>(null);
   const [dialog, setDialog] = useState<"export" | "profile" | "languages" | null>(null);
   const [langs, setLangs] = useState<string[]>([]);
+  const [reading, setReading] = useState(false);
   const stopAll = useRef(false);
   const canvas = useRef<CanvasHandle>(null);
   const page = pages.find((p) => p.id === pageId) ?? null;
@@ -259,11 +261,30 @@ export default function Editor({
     }
   }
 
-  // Keyboard shortcuts, except while typing.
+  // The page shown stays in view in the page list.
+  useEffect(() => {
+    document.querySelector(".thumb.on")?.scrollIntoView({ block: "nearest" });
+  }, [pageId]);
+
+  /** Shows the page `step` away from the one shown, if there is one. */
+  function step(by: number) {
+    const i = pages.findIndex((p) => p.id === pageId);
+    const n = pages[i + by];
+    if (n) {
+      setPageId(n.id);
+      setPicked([]);
+      anchor.current = n.id;
+    }
+  }
+
+  // Keyboard shortcuts, except while typing or choosing from a list.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-      if (typing) return;
+      const typing =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement;
+      if (typing || reading || dialog) return;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -277,10 +298,17 @@ export default function Editor({
           "Delete region",
         );
         setSelected(null);
-      } else if (e.key === "PageDown" || e.key === "PageUp") {
-        const i = pages.findIndex((p) => p.id === pageId);
-        const n = pages[i + (e.key === "PageDown" ? 1 : -1)];
-        if (n) setPageId(n.id);
+      } else if (!mod && (e.key === "PageDown" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        step(1);
+      } else if (!mod && (e.key === "PageUp" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        step(-1);
+      } else if (!mod && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        // ← and → follow the reading order: in a right-to-left manga, ← is the next page.
+        e.preventDefault();
+        const rtl = project.profile.reading_order === "right-to-left";
+        step((e.key === "ArrowLeft") === rtl ? 1 : -1);
       } else if (!mod) {
         const t = { v: "select", r: "draw", b: "mask-add", e: "mask-erase" }[e.key] as Tool | undefined;
         if (t) setTool(t);
@@ -425,6 +453,13 @@ export default function Editor({
         )}
         <button disabled={running} onClick={addPages}>
           Add pages
+        </button>
+        <button
+          disabled={!pages.length}
+          onClick={() => setReading(true)}
+          title="Read the pages full screen, as a reader sees them"
+        >
+          Read
         </button>
         <button disabled={!pages.length} onClick={() => setDialog("export")}>
           Export
@@ -632,6 +667,20 @@ export default function Editor({
           </div>
         </div>
       </div>
+      {reading && (
+        <Reader
+          pages={pages}
+          start={pageId}
+          rtl={project.profile.reading_order === "right-to-left"}
+          onClose={(id) => {
+            setReading(false);
+            if (id != null && id !== pageId) {
+              setPageId(id);
+              setPicked([]);
+            }
+          }}
+        />
+      )}
       {dialog === "export" && (
         <ExportDialog
           picked={chosen.length > 1 ? seqs : ""}
