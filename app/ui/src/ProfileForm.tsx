@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { api, type ModelView, type Profile } from "./api";
+import { api, SOURCE_LANGS, TARGET_LANGS, type ModelView, type Profile } from "./api";
 
 /** The model list's last choice, which asks for a file instead. */
 const OWN_FILE = "\u0000own-file";
@@ -39,18 +39,17 @@ export default function ProfileForm({ value: p, onChange }: { value: Profile; on
     <div className="form">
       <span className="muted">Name</span>
       <input type="text" value={p.name} onChange={(e) => onChange({ ...p, name: e.target.value })} />
+      <span className="muted">Pages are in</span>
+      <select value={p.source_lang} onChange={(e) => onChange({ ...p, source_lang: e.target.value })}>
+        {SOURCE_LANGS.map(([v, n]) => (
+          <option key={v} value={v}>
+            {n}
+          </option>
+        ))}
+      </select>
       <span className="muted">Translate into</span>
       <select value={p.target_lang} onChange={(e) => onChange({ ...p, target_lang: e.target.value })}>
-        {[
-          ["en", "English"],
-          ["es", "Spanish"],
-          ["fr", "French"],
-          ["de", "German"],
-          ["it", "Italian"],
-          ["pt", "Portuguese"],
-          ["ko", "Korean"],
-          ["zh", "Chinese"],
-        ].map(([v, n]) => (
+        {TARGET_LANGS.filter(([v]) => v !== p.source_lang).map(([v, n]) => (
           <option key={v} value={v}>
             {n}
           </option>

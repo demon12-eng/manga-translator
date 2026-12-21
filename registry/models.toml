@@ -51,6 +51,78 @@ sha256 = "5cb5c5586d98a2f331d9f8828e4586479b0611bfba5d8c3b6dadffc84d6a36a3"
 size_bytes = 30216
 
 [[model]]
+id = "ppocr-v6-small"
+name = "PaddleOCR v6 small (Chinese, English)"
+stage = "ocr"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx"
+note = "Reads Simplified and Traditional Chinese and English, horizontal or vertical. Published by PaddlePaddle."
+min_memory_gb = 0.5
+languages = ["zh", "zh-hant", "en"]
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx"
+sha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+size_bytes = 21159378
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml"
+sha256 = "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+size_bytes = 150579
+
+[[model]]
+id = "ppocr-korean"
+name = "PaddleOCR v5 (Korean)"
+stage = "ocr"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
+note = "Reads Korean. Published by PaddlePaddle."
+min_memory_gb = 0.5
+languages = ["ko"]
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/5c6f574b8e2230adf4287b33e736d71b9fabd28e/inference.onnx"
+sha256 = "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08"
+size_bytes = 13418787
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/5c6f574b8e2230adf4287b33e736d71b9fabd28e/inference.yml"
+sha256 = "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998"
+size_bytes = 96039
+
+[[model]]
+id = "ppocr-latin"
+name = "PaddleOCR v5 (Latin alphabet)"
+stage = "ocr"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+note = "Reads Spanish, French, German, Italian, Portuguese, Polish, Dutch, Indonesian and other Latin-alphabet languages. Published by PaddlePaddle."
+min_memory_gb = 0.5
+languages = ["es", "fr", "de", "it", "pt", "pl", "nl", "id"]
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.onnx"
+sha256 = "7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498"
+size_bytes = 8042023
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.yml"
+sha256 = "0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84"
+size_bytes = 6817
+
+[[model]]
+id = "ppocr-cyrillic"
+name = "PaddleOCR v5 (Cyrillic)"
+stage = "ocr"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+note = "Reads Russian, Ukrainian and other Cyrillic-alphabet languages. Published by PaddlePaddle."
+min_memory_gb = 0.5
+languages = ["ru", "uk"]
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx/resolve/2cef88145434beb8afa9dd82d77d799eb1ad7b29/inference.onnx"
+sha256 = "5371ee1ddaa7983cc62d0818d99e982b6804638c85e4f960d59a574094e172e5"
+size_bytes = 8048799
+[[model.file]]
+url = "https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx/resolve/2cef88145434beb8afa9dd82d77d799eb1ad7b29/inference.yml"
+sha256 = "5c76cc91fa98410178a09f498db10050d0ec1634a660053d3005ab7be581f501"
+size_bytes = 6991
+
+[[model]]
 id = "lama-manga"
 name = "LaMa inpainting, tuned for manga"
 stage = "inpaint"

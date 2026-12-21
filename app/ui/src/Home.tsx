@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, message, type Profile, type ProjectInfo, type Recent } from "./api";
+import { api, message, SOURCE_LANGS, TARGET_LANGS, type Profile, type ProjectInfo, type Recent } from "./api";
 
 const FILES = ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar", "epub"];
 
@@ -12,6 +12,8 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   const [inputs, setInputs] = useState<string[]>([]);
   const [dir, setDir] = useState("");
   const [profile, setProfile] = useState("");
+  const [source, setSource] = useState("");
+  const [target, setTarget] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -86,7 +88,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
     setError(null);
     setBusy("Importing…");
     try {
-      onOpen(await api.createProject(inputs, dir, profile));
+      onOpen(await api.createProject(inputs, dir, profile, source || undefined, target || undefined));
     } catch (e) {
       setError(message(e));
     } finally {
@@ -95,6 +97,8 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   }
 
   const chosen = profiles.find((p) => p.name === profile);
+  const from = source || chosen?.source_lang || "ja";
+  const into = target || chosen?.target_lang || "en";
   return (
     <>
       <div className="topbar">
@@ -142,6 +146,32 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                     Browse…
                   </button>
                 </div>
+                <span className="muted">Pages are in</span>
+                <div className="row">
+                  <select
+                    value={from}
+                    onChange={(e) => {
+                      setSource(e.target.value);
+                      if (into === e.target.value) setTarget(e.target.value === "en" ? "ja" : "en");
+                    }}
+                  >
+                    {SOURCE_LANGS.map(([v, n]) => (
+                      <option key={v} value={v}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted">translate into</span>
+                  <select value={into} onChange={(e) => setTarget(e.target.value)}>
+                    {TARGET_LANGS.filter(([v]) => v !== from).map(([v, n]) => (
+                      <option key={v} value={v}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <span />
+                <span className="muted small">More languages can be added to the project later, from the editor.</span>
                 <span className="muted">Profile</span>
                 <div className="row">
                   <select className="grow" value={profile} onChange={(e) => setProfile(e.target.value)}>

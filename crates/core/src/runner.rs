@@ -13,7 +13,7 @@ use mt_backends::{
     onnx::{OnnxModel, VisionModel},
     secrets::SecretStore,
     translate::{Prompts, Term, Translator},
-    vision::ocr::MangaOcr,
+    vision::{ocr::MangaOcr, paddle::PaddleRec},
     BackendError,
 };
 use mt_models::Store;
@@ -138,7 +138,8 @@ impl Engine {
 
     /// Registry IDs this profile needs that are not installed.
     pub fn missing(&self, p: &Profile) -> Result<Vec<String>> {
-        let mut need = vec![&p.detect.model, &p.detect.mask_model, &p.ocr.model, &p.inpaint.model];
+        let ocr = p.ocr_model();
+        let mut need = vec![&p.detect.model, &p.detect.mask_model, &ocr, &p.inpaint.model];
         let runtime;
         if p.translate.backend == TranslateBackend::LlamaServer {
             need.push(&p.translate.model);
@@ -166,7 +167,7 @@ impl Engine {
     fn model_id(p: &Profile, stage: Stage) -> String {
         match stage {
             Stage::Detect => p.detect.model.clone(),
-            Stage::Ocr => p.ocr.model.clone(),
+            Stage::Ocr => p.ocr_model(),
             Stage::Translate => p.translate.model.clone(),
             Stage::Inpaint => p.inpaint.model.clone(),
             Stage::Typeset => "layout".into(),
@@ -187,7 +188,7 @@ impl Engine {
                     .iter()
                     .map(|r| json!([r.id, r.bbox, r.kind == RegionKind::BubbleText]))
                     .collect();
-                json!([page.sha256, p.ocr.model, r])
+                json!([page.sha256, p.ocr_model(), r])
             }
             Stage::Translate => {
                 let r: Vec<_> = regions
@@ -392,8 +393,14 @@ impl Engine {
                 }
             }
             Stage::Ocr => {
-                self.store.model_file(&p.ocr.model, "onnx")?;
-                reader = Some(MangaOcr::load(&self.store.dir(&p.ocr.model), p.ocr.device)?);
+                let id = p.ocr_model();
+                self.store.model_file(&id, "onnx")?;
+                let dir = self.store.dir(&id);
+                reader = Some(if dir.join("inference.yml").is_file() {
+                    stages::Reader::Paddle(PaddleRec::load(&dir, p.ocr.device)?, stages::script(&p.source_lang))
+                } else {
+                    stages::Reader::Manga(MangaOcr::load(&dir, p.ocr.device)?)
+                });
             }
             _ => {}
         }

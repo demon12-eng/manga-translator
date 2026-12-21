@@ -62,7 +62,39 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE page ADD COLUMN width_pt REAL;
     "#,
+    // 4: translations into other languages, kept while another is open.
+    //    Region rows are rewritten on every edit with the same IDs, so these
+    //    rows do not cascade from them; rows of deleted regions are dropped
+    //    when their language is opened again.
+    r#"
+    CREATE TABLE lang_text (
+      region_id INTEGER NOT NULL, lang TEXT NOT NULL, target_text TEXT,
+      target_edited INTEGER NOT NULL DEFAULT 0, review TEXT, PRIMARY KEY (region_id, lang));
+    CREATE TABLE lang_output (
+      page_id INTEGER NOT NULL REFERENCES page(id) ON DELETE CASCADE, lang TEXT NOT NULL, stage TEXT NOT NULL,
+      input_hash TEXT NOT NULL, model_id TEXT NOT NULL, status TEXT NOT NULL, error TEXT, finished_at TEXT NOT NULL,
+      PRIMARY KEY (page_id, lang, stage));
+    CREATE TABLE lang_list (
+      lang TEXT PRIMARY KEY, glossary TEXT NOT NULL DEFAULT '[]', characters TEXT NOT NULL DEFAULT '[]');
+    "#,
 ];
+
+/// Stages whose results belong to one target language.
+const PER_LANGUAGE: &str = "('translate', 'typeset')";
+
+/// A language code such as `en`, `pt-br` or `zh-hant`, safe in a folder name.
+pub fn valid_lang(code: &str) -> bool {
+    let mut parts = code.split('-');
+    let first = parts.next().unwrap_or_default();
+    (2..=3).contains(&first.len())
+        && first.chars().all(|c| c.is_ascii_lowercase())
+        && parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+}
+
+/// Languages written in the Latin alphabet, which can share romanized names.
+fn latin_script(code: &str) -> bool {
+    !matches!(code.split('-').next(), Some("ja" | "zh" | "ko" | "ru" | "uk" | "bg" | "el" | "ar" | "he" | "th" | "hi"))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -397,10 +429,163 @@ impl Project {
         s.map_or_else(|| Ok(Profile::default()), |s| Profile::parse(&s))
     }
 
+    /// Saves the project's profile. A new target language opens that
+    /// language's translations, as [`Self::switch_language`] does.
     pub fn set_profile(&self, p: &Profile) -> Result<()> {
         p.validate()?;
+        let old = self.profile()?.target_lang;
+        if old != p.target_lang {
+            return self.swap_language(&old, p);
+        }
         self.db().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('profile', ?)", [p.to_toml()])?;
         Ok(())
+    }
+
+    // ----------------------------------------------------------- languages
+
+    /// The open target language first, then the others kept in the project.
+    pub fn languages(&self) -> Result<Vec<String>> {
+        let mut v = vec![self.profile()?.target_lang];
+        let c = self.db();
+        let mut s = c.prepare("SELECT lang FROM lang_list ORDER BY lang")?;
+        for l in s.query_map([], |r| r.get::<_, String>(0))? {
+            let l = l?;
+            if !v.contains(&l) {
+                v.push(l);
+            }
+        }
+        Ok(v)
+    }
+
+    /// Makes `lang` the target language. The open language's translations,
+    /// stage results, glossary and finished pages are put aside and the new
+    /// one's are brought back, or start empty. Detection, OCR and cleaning
+    /// are shared by every language and stay as they are. Undo history is
+    /// cleared, since it holds the old language's text.
+    pub fn switch_language(&self, lang: &str) -> Result<()> {
+        let mut p = self.profile()?;
+        if p.target_lang == lang {
+            return Ok(());
+        }
+        let old = std::mem::replace(&mut p.target_lang, lang.to_string());
+        self.swap_language(&old, &p)
+    }
+
+    /// Forgets a language that is not open.
+    pub fn remove_language(&self, lang: &str) -> Result<()> {
+        ensure!(self.profile()?.target_lang != lang, "Open another language before removing this one.");
+        ensure!(valid_lang(lang), "`{lang}` is not a language code.");
+        let mut c = self.db();
+        let t = c.transaction()?;
+        for table in ["lang_text", "lang_output", "lang_list"] {
+            t.execute(&format!("DELETE FROM {table} WHERE lang = ?"), [lang])?;
+        }
+        t.commit()?;
+        let dir = self.output_dir_for(lang);
+        if dir.is_dir() {
+            std::fs::remove_dir_all(dir)?;
+        }
+        Ok(())
+    }
+
+    fn output_dir_for(&self, lang: &str) -> PathBuf {
+        self.dir.join(format!("output.{lang}"))
+    }
+
+    fn swap_language(&self, old: &str, p: &Profile) -> Result<()> {
+        let new = p.target_lang.as_str();
+        ensure!(valid_lang(old) && valid_lang(new), "`{new}` is not a language code.");
+        let glossary = serde_json::to_string(&self.glossary()?)?;
+        let characters = serde_json::to_string(&self.characters()?)?;
+        // Finished pages first, so a failure leaves the database as it was.
+        let (out, kept, back) = (self.dir.join("output"), self.output_dir_for(old), self.output_dir_for(new));
+        if kept.exists() {
+            std::fs::remove_dir_all(&kept)?;
+        }
+        if out.exists() {
+            std::fs::rename(&out, &kept)?;
+        }
+        let from_back = back.exists();
+        let moved = if from_back { std::fs::rename(&back, &out) } else { std::fs::create_dir_all(&out) };
+        // Puts both folders back if a later step fails.
+        let undo_files = |e: anyhow::Error| -> anyhow::Error {
+            let _ = if from_back { std::fs::rename(&out, &back) } else { std::fs::remove_dir_all(&out) };
+            let _ = std::fs::rename(&kept, &out);
+            e
+        };
+        moved.map_err(|e| undo_files(e.into()))?;
+        let db = (|| -> Result<()> {
+            let mut c = self.db();
+            let t = c.transaction()?;
+            t.execute("DELETE FROM lang_text WHERE lang = ?1 OR region_id NOT IN (SELECT id FROM region)", [old])?;
+            t.execute(
+                "INSERT INTO lang_text (region_id, lang, target_text, target_edited, review)
+                 SELECT region_id, ?1, target_text, target_edited, review FROM region_text",
+                [old],
+            )?;
+            t.execute("DELETE FROM lang_output WHERE lang = ?", [old])?;
+            t.execute(
+                &format!(
+                    "INSERT INTO lang_output (page_id, lang, stage, input_hash, model_id, status, error, finished_at)
+                     SELECT page_id, ?1, stage, input_hash, model_id, status, error, finished_at
+                     FROM stage_output WHERE stage IN {PER_LANGUAGE}"
+                ),
+                [old],
+            )?;
+            t.execute(
+                "INSERT OR REPLACE INTO lang_list (lang, glossary, characters) VALUES (?,?,?)",
+                params![old, glossary, characters],
+            )?;
+
+            t.execute(
+                "UPDATE region_text SET
+                   target_text = COALESCE((SELECT l.target_text FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1), ''),
+                   target_edited = COALESCE((SELECT l.target_edited FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1), 0),
+                   review = (SELECT l.review FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1)",
+                [new],
+            )?;
+            t.execute(&format!("DELETE FROM stage_output WHERE stage IN {PER_LANGUAGE}"), [])?;
+            t.execute(
+                "INSERT INTO stage_output (page_id, stage, input_hash, model_id, status, error, finished_at)
+                 SELECT page_id, stage, input_hash, model_id, status, error, finished_at FROM lang_output WHERE lang = ?",
+                [new],
+            )?;
+            let saved: Option<(String, String)> = t
+                .query_row("SELECT glossary, characters FROM lang_list WHERE lang = ?", [new], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let (mut terms, mut chars): (Vec<Term>, Vec<Character>) = match &saved {
+                Some((g, ch)) => (serde_json::from_str(g)?, serde_json::from_str(ch)?),
+                None => (serde_json::from_str(&glossary)?, serde_json::from_str(&characters)?),
+            };
+            // A new language starts from the old lists; names in another
+            // script are left for the user to fill in.
+            if saved.is_none() && !(latin_script(old) && latin_script(new)) {
+                terms.iter_mut().for_each(|g| g.target.clear());
+                chars.iter_mut().for_each(|g| g.target_name.clear());
+            }
+            t.execute("DELETE FROM glossary", [])?;
+            for g in &terms {
+                t.execute(
+                    "INSERT OR REPLACE INTO glossary (source_term, target_term, note) VALUES (?,?,?)",
+                    params![g.source, g.target, g.note],
+                )?;
+            }
+            t.execute("DELETE FROM character", [])?;
+            for g in &chars {
+                t.execute(
+                    "INSERT OR REPLACE INTO character (source_name, target_name, voice) VALUES (?,?,?)",
+                    params![g.source_name, g.target_name, g.voice],
+                )?;
+            }
+            for table in ["lang_text", "lang_output", "lang_list"] {
+                t.execute(&format!("DELETE FROM {table} WHERE lang = ?"), [new])?;
+            }
+            t.execute("DELETE FROM undo", [])?;
+            t.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('profile', ?)", [p.to_toml()])?;
+            t.commit()?;
+            Ok(())
+        })();
+        db.map_err(undo_files)
     }
 
     // --------------------------------------------------------------- pages
@@ -826,6 +1011,63 @@ mod tests {
             .is_err());
         assert!(p.regions(id).unwrap().is_empty());
         assert_eq!(p.undo_state().unwrap(), (None, None));
+    }
+
+    #[test]
+    fn each_language_keeps_its_own_translations_pages_and_glossary() {
+        let (_d, p, id) = project();
+        let r = Region { source_text: "田中".into(), ..Region::new(RegionKind::BubbleText, [1, 1, 20, 20]) };
+        p.commit_detection(id, &[r], &out()).unwrap();
+        let mut en = p.regions(id).unwrap();
+        en[0].target_text = "Tanaka".into();
+        p.commit_text(id, Stage::Translate, &en, &out()).unwrap();
+        p.set_output(id, Stage::Typeset, &out()).unwrap();
+        p.set_glossary(&[Term { source: "田中".into(), target: "Tanaka".into(), note: String::new() }]).unwrap();
+        std::fs::write(p.dir().join("output/0001.png"), b"english page").unwrap();
+        p.edit(id, "Edit", |v| {
+            v[0].target_text = "Mr Tanaka".into();
+            v[0].target_edited = true;
+            Ok(())
+        })
+        .unwrap();
+
+        // Spanish starts empty but keeps the romanized glossary; Chinese
+        // keeps the terms with no translation.
+        p.switch_language("es").unwrap();
+        assert_eq!(p.profile().unwrap().target_lang, "es");
+        let es = p.regions(id).unwrap();
+        assert_eq!((es[0].source_text.as_str(), es[0].target_text.as_str(), es[0].target_edited), ("田中", "", false));
+        assert!(p.output(id, Stage::Translate).unwrap().is_none() && p.output(id, Stage::Typeset).unwrap().is_none());
+        assert!(p.output(id, Stage::Detect).unwrap().is_some());
+        assert!(!p.dir().join("output/0001.png").exists());
+        assert_eq!(p.glossary().unwrap()[0].target, "Tanaka");
+        assert_eq!(p.undo_state().unwrap(), (None, None));
+        p.switch_language("zh").unwrap();
+        assert_eq!(p.glossary().unwrap()[0].target, "");
+        assert_eq!(p.languages().unwrap(), ["zh", "en", "es"]);
+
+        // English comes back exactly, with the user's edit.
+        p.switch_language("en").unwrap();
+        let back = p.regions(id).unwrap();
+        assert_eq!((back[0].target_text.as_str(), back[0].target_edited), ("Mr Tanaka", true));
+        assert!(p.output(id, Stage::Typeset).unwrap().is_some());
+        assert_eq!(std::fs::read(p.dir().join("output/0001.png")).unwrap(), b"english page");
+        assert_eq!(p.glossary().unwrap()[0].target, "Tanaka");
+
+        p.remove_language("es").unwrap();
+        assert_eq!(p.languages().unwrap(), ["en", "zh"]);
+        assert!(p.remove_language("en").is_err());
+        assert!(p.switch_language("../x").is_err() && p.profile().unwrap().target_lang == "en");
+    }
+
+    #[test]
+    fn language_codes_are_checked() {
+        for ok in ["en", "pt-br", "zh-hant", "fil"] {
+            assert!(valid_lang(ok), "{ok}");
+        }
+        for bad in ["", "e", "EN", "en_", "../en", "en-", "english"] {
+            assert!(!valid_lang(bad), "{bad}");
+        }
     }
 
     #[test]

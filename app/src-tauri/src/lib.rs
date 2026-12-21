@@ -143,8 +143,23 @@ async fn create_project(
     inputs: Vec<String>,
     dir: String,
     profile: String,
+    source: Option<String>,
+    target: Option<String>,
 ) -> Res<ProjectInfo> {
-    let profile = app.profiles().find(&profile).map_err(chain)?;
+    let mut profile = app.profiles().find(&profile).map_err(chain)?;
+    if let Some(s) = source.filter(|s| *s != profile.source_lang) {
+        // Japanese manga and Traditional Chinese comics read right to left;
+        // the others mostly left to right.
+        profile.reading_order = match s.as_str() {
+            "ja" | "zh-hant" => mt_core::profile::ReadingOrder::RightToLeft,
+            _ => mt_core::profile::ReadingOrder::LeftToRight,
+        };
+        profile.source_lang = s;
+    }
+    if let Some(t) = target {
+        profile.target_lang = t;
+    }
+    profile.validate().map_err(chain)?;
     let dir = PathBuf::from(dir);
     if dir.exists() && dir.read_dir().map_err(err)?.next().is_some() {
         return Err(format!("{} is not empty. Choose a new folder name.", dir.display()));
@@ -218,7 +233,7 @@ fn pages(app: State<App>) -> Res<Vec<PageInfo>> {
     let status = app.engine.status(&p, &prof).map_err(chain)?;
     let mut out = Vec::new();
     for (pg, (_, s)) in p.pages().map_err(chain)?.into_iter().zip(status) {
-        let mut version = String::new();
+        let mut version = prof.target_lang.clone();
         let mut errors = Vec::new();
         for st in Stage::ALL {
             let o = p.output(pg.id, st).map_err(chain)?;
@@ -380,6 +395,57 @@ fn plan(app: State<App>, profile: Profile) -> Res<Plan> {
 #[tauri::command]
 fn set_project_profile(app: State<App>, profile: Profile) -> Res<()> {
     app.project()?.set_profile(&profile).map_err(chain)
+}
+
+// ------------------------------------------------------------ languages
+
+#[tauri::command]
+fn languages(app: State<App>) -> Res<Vec<String>> {
+    app.project()?.languages().map_err(chain)
+}
+
+/// Opens another target language. Its translations and lettered pages come
+/// back as they were left; a new one starts from the cleaned pages.
+#[tauri::command]
+fn switch_language(app: State<App>, lang: String) -> Res<ProjectInfo> {
+    let p = app.project()?;
+    let _j = job(&app).map_err(|_| "Wait for the current run to finish, or stop it, before switching language.".to_string())?;
+    p.switch_language(&lang).map_err(chain)?;
+    info(&p)
+}
+
+/// Exports every listed language: files get the language code before their
+/// extension, folders get one folder per language.
+#[tauri::command]
+fn export_languages(app: State<App>, format: Format, dest: String, langs: Vec<String>) -> Res<Vec<(String, export::Report)>> {
+    let p = app.project()?;
+    let _j = job(&app)?;
+    let start = p.profile().map_err(chain)?.target_lang;
+    let dest = PathBuf::from(dest);
+    let mut out = Vec::new();
+    let r = (|| -> anyhow::Result<()> {
+        for l in &langs {
+            p.switch_language(l)?;
+            let path = if matches!(format, Format::Png | Format::Jpg | Format::Webp) {
+                dest.join(l)
+            } else {
+                let stem = dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
+                let ext = dest.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+                dest.with_file_name(format!("{stem}.{l}{ext}"))
+            };
+            out.push((l.clone(), export::export(&p, format, &path, &mut |_| {})?));
+        }
+        Ok(())
+    })();
+    let back = p.switch_language(&start);
+    r.map_err(chain)?;
+    back.map_err(chain)?;
+    Ok(out)
+}
+
+#[tauri::command]
+fn remove_language(app: State<App>, lang: String) -> Res<()> {
+    app.project()?.remove_language(&lang).map_err(chain)
 }
 
 #[tauri::command]
@@ -615,6 +681,10 @@ pub fn run() {
             plan,
             set_project_profile,
             export_project,
+            languages,
+            switch_language,
+            export_languages,
+            remove_language,
             glossary,
             set_glossary,
             characters,

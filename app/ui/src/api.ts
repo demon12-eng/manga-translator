@@ -148,13 +148,73 @@ export type RunEvent =
   | { type: "finished"; failed: number; cancelled: boolean };
 export type ExportFormat = "png" | "jpg" | "webp" | "cbz" | "pdf" | "json" | "txt";
 
+/** Languages pages can be read in (each has an OCR model). */
+export const SOURCE_LANGS: [string, string][] = [
+  ["ja", "Japanese"],
+  ["zh", "Chinese (Simplified)"],
+  ["zh-hant", "Chinese (Traditional)"],
+  ["ko", "Korean"],
+  ["en", "English"],
+  ["es", "Spanish"],
+  ["fr", "French"],
+  ["de", "German"],
+  ["it", "Italian"],
+  ["pt", "Portuguese"],
+  ["pl", "Polish"],
+  ["nl", "Dutch"],
+  ["id", "Indonesian"],
+  ["ru", "Russian"],
+  ["uk", "Ukrainian"],
+];
+
+/** Languages to translate into. Any code works; these are offered. */
+export const TARGET_LANGS: [string, string][] = [
+  ["en", "English"],
+  ["es", "Spanish"],
+  ["pt", "Portuguese"],
+  ["fr", "French"],
+  ["de", "German"],
+  ["it", "Italian"],
+  ["nl", "Dutch"],
+  ["pl", "Polish"],
+  ["ru", "Russian"],
+  ["uk", "Ukrainian"],
+  ["zh", "Chinese (Simplified)"],
+  ["zh-hant", "Chinese (Traditional)"],
+  ["ja", "Japanese"],
+  ["ko", "Korean"],
+  ["id", "Indonesian"],
+  ["vi", "Vietnamese"],
+  ["th", "Thai"],
+  ["fil", "Filipino"],
+  ["ms", "Malay"],
+  ["tr", "Turkish"],
+  ["ar", "Arabic"],
+  ["hi", "Hindi"],
+  ["sv", "Swedish"],
+  ["cs", "Czech"],
+  ["hu", "Hungarian"],
+  ["ro", "Romanian"],
+  ["el", "Greek"],
+  ["he", "Hebrew"],
+];
+
+export function langName(code: string): string {
+  return (TARGET_LANGS.find(([c]) => c === code) ?? SOURCE_LANGS.find(([c]) => c === code))?.[1] ?? code;
+}
+
 export const api = {
   appInfo: () => invoke<{ version: string; home: string; pdf: boolean }>("app_info"),
   recent: () => invoke<Recent[]>("recent"),
   openProject: (dir: string) => invoke<ProjectInfo>("open_project", { dir }),
   closeProject: () => invoke<void>("close_project"),
-  createProject: (inputs: string[], dir: string, profile: string) =>
-    invoke<ProjectInfo>("create_project", { inputs, dir, profile }),
+  createProject: (inputs: string[], dir: string, profile: string, source?: string, target?: string) =>
+    invoke<ProjectInfo>("create_project", { inputs, dir, profile, source, target }),
+  languages: () => invoke<string[]>("languages"),
+  switchLanguage: (lang: string) => invoke<ProjectInfo>("switch_language", { lang }),
+  removeLanguage: (lang: string) => invoke<void>("remove_language", { lang }),
+  exportLanguages: (format: ExportFormat, dest: string, langs: string[]) =>
+    invoke<[string, { pages: number; originals: number[]; path: string }][]>("export_languages", { format, dest, langs }),
   addPages: (inputs: string[]) => invoke<{ pages: number; warnings: string[] }>("add_pages", { inputs }),
   suggestDir: (input: string) => invoke<string>("suggest_dir", { input }),
   pages: () => invoke<PageInfo[]>("pages"),

@@ -3,6 +3,7 @@
 pub mod detect;
 pub mod inpaint;
 pub mod ocr;
+pub mod paddle;
 pub mod textmask;
 
 use fast_image_resize::{images::Image, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};

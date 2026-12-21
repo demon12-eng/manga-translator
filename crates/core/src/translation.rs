@@ -181,7 +181,10 @@ impl Book {
         for pg in &pages {
             regions.insert(pg.id, p.regions(pg.id)?);
         }
-        Ok(Self { glossary: p.glossary()?, characters: p.characters()?, pages, regions })
+        // Entries without a translation yet (a new language) are not sent.
+        let glossary = p.glossary()?.into_iter().filter(|g| !g.target.trim().is_empty()).collect();
+        let characters = p.characters()?.into_iter().filter(|c| !c.target_name.trim().is_empty()).collect();
+        Ok(Self { glossary, characters, pages, regions })
     }
 
     fn of(&self, page: i64) -> &[Region] {

@@ -3,7 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  langName,
   message,
+  TARGET_LANGS,
   pageImage,
   projectFile,
   STAGE_NAMES,
@@ -57,7 +59,9 @@ export default function Editor({
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ undo: string | null; redo: string | null }>({ undo: null, redo: null });
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [dialog, setDialog] = useState<"export" | "profile" | null>(null);
+  const [dialog, setDialog] = useState<"export" | "profile" | "languages" | null>(null);
+  const [langs, setLangs] = useState<string[]>([]);
+  const stopAll = useRef(false);
   const canvas = useRef<CanvasHandle>(null);
   const page = pages.find((p) => p.id === pageId) ?? null;
   const pageRef = useRef(page);
@@ -81,6 +85,7 @@ export default function Editor({
     loadPages().catch(fail);
     loadUndo().catch(fail);
     api.plan(project.profile).then(setPlan).catch(fail);
+    api.languages().then(setLangs).catch(fail);
   }, [project.profile]);
   useEffect(() => {
     setSelected(null);
@@ -113,7 +118,11 @@ export default function Editor({
     };
   }, []);
 
-  async function run(opts: { pages?: number[] | null; from?: Stage | null; until?: Stage | null } = {}) {
+  /** Runs the pipeline; true if it finished without being stopped. */
+  async function run(
+    opts: { pages?: number[] | null; from?: Stage | null; until?: Stage | null } = {},
+    prefix = "",
+  ): Promise<boolean> {
     setError(null);
     const p = await api.plan(project.profile).catch(() => null);
     if (p?.missing.length) {
@@ -122,10 +131,10 @@ export default function Editor({
         { kind: "info", okLabel: "Open Settings" },
       );
       if (ok) onSettings();
-      return;
+      return false;
     }
     setRunning(true);
-    setStatus("Starting…");
+    setStatus(`${prefix}Starting…`);
     try {
       const s = await api.run(opts);
       const failed = s.failed.length
@@ -136,11 +145,13 @@ export default function Editor({
         : "";
       const hosts = Object.keys(s.egress ?? {}).filter((h) => !/^(127\.|localhost|\[::1\])/.test(h));
       setStatus(
-        `${s.cancelled ? "Stopped" : "Done"}. ${s.done} page steps.${failed}${hosts.length ? ` Sent text to ${hosts.join(", ")}.` : ""}`,
+        `${prefix}${s.cancelled ? "Stopped" : "Done"}. ${s.done} page steps.${failed}${hosts.length ? ` Sent text to ${hosts.join(", ")}.` : ""}`,
       );
+      return !s.cancelled;
     } catch (e) {
       fail(e);
       setStatus("");
+      return false;
     } finally {
       setRunning(false);
       setProgress(null);
@@ -245,6 +256,35 @@ export default function Editor({
     }
   }
 
+  async function switchTo(lang: string) {
+    setError(null);
+    try {
+      const info = await api.switchLanguage(lang);
+      onProfile(info.profile);
+      setStatus(`Showing ${langName(lang)}.`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  /** Translates into each language in turn, then comes back to the first. */
+  async function translateInto(list: string[]) {
+    const start = project.profile.target_lang;
+    stopAll.current = false;
+    for (const [i, l] of list.entries()) {
+      if (stopAll.current) break;
+      try {
+        onProfile((await api.switchLanguage(l)).profile);
+      } catch (e) {
+        fail(e);
+        break;
+      }
+      const ok = await run({}, `${langName(l)} (${i + 1} of ${list.length}): `);
+      if (!ok) break;
+    }
+    if (project.profile.target_lang !== start || list.length) await switchTo(start);
+  }
+
   const local = project.profile.local_only || project.profile.translate.backend === "llama-server";
   return (
     <>
@@ -262,9 +302,28 @@ export default function Editor({
         <button className="link" onClick={() => setDialog("profile")}>
           {project.profile.name}
         </button>
+        <select
+          value={project.profile.target_lang}
+          disabled={running}
+          title="The language shown and translated into. Each keeps its own translations and lettered pages."
+          onChange={(e) => (e.target.value === "" ? setDialog("languages") : switchTo(e.target.value))}
+        >
+          {langs.map((l) => (
+            <option key={l} value={l}>
+              {langName(l)}
+            </option>
+          ))}
+          <option value="">Languages…</option>
+        </select>
         <span className="grow" />
         {running ? (
-          <button className="danger" onClick={() => api.cancel()}>
+          <button
+            className="danger"
+            onClick={() => {
+              stopAll.current = true;
+              api.cancel();
+            }}
+          >
             Stop
           </button>
         ) : (
@@ -494,7 +553,23 @@ export default function Editor({
           </div>
         </div>
       </div>
-      {dialog === "export" && <ExportDialog onClose={() => setDialog(null)} onDone={setStatus} />}
+      {dialog === "export" && (
+        <ExportDialog
+          langs={langs}
+          current={project.profile.target_lang}
+          onClose={() => setDialog(null)}
+          onDone={setStatus}
+        />
+      )}
+      {dialog === "languages" && (
+        <LanguagesDialog
+          project={project}
+          langs={langs}
+          onClose={() => setDialog(null)}
+          onTranslate={translateInto}
+          onRemoved={() => api.languages().then(setLangs).catch(fail)}
+        />
+      )}
       {dialog === "profile" && (
         <ProfileDialog
           profile={project.profile}
@@ -520,8 +595,19 @@ const FORMATS: [ExportFormat, string][] = [
   ["json", "Script as JSON"],
 ];
 
-function ExportDialog({ onClose, onDone }: { onClose: () => void; onDone: (s: string) => void }) {
+function ExportDialog({
+  langs,
+  current,
+  onClose,
+  onDone,
+}: {
+  langs: string[];
+  current: string;
+  onClose: () => void;
+  onDone: (s: string) => void;
+}) {
   const [format, setFormat] = useState<ExportFormat>("cbz");
+  const [chosen, setChosen] = useState<string[]>([current]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function go() {
@@ -533,10 +619,18 @@ function ExportDialog({ onClose, onDone }: { onClose: () => void; onDone: (s: st
     if (typeof dest !== "string") return;
     setBusy(true);
     try {
-      const r = await api.exportProject(format, dest);
-      onDone(
-        `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${r.originals.join(", ")} are not translated yet and were exported as they are.` : ""}`,
-      );
+      if (chosen.length === 1 && chosen[0] === current) {
+        const r = await api.exportProject(format, dest);
+        onDone(
+          `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${r.originals.join(", ")} are not translated yet and were exported as they are.` : ""}`,
+        );
+      } else {
+        const all = await api.exportLanguages(format, dest, chosen);
+        const parts = all.map(
+          ([l, r]) => `${langName(l)}: ${r.path}${r.originals.length ? ` (${r.originals.length} pages untranslated)` : ""}`,
+        );
+        onDone(`Exported ${parts.join("; ")}.`);
+      }
       onClose();
     } catch (e) {
       setError(message(e));
@@ -554,11 +648,127 @@ function ExportDialog({ onClose, onDone }: { onClose: () => void; onDone: (s: st
             {n}
           </label>
         ))}
+        {langs.length > 1 && (
+          <>
+            <h3 style={{ marginBottom: 0 }}>Languages</h3>
+            {langs.map((l) => (
+              <label key={l} className="check">
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(l)}
+                  onChange={(e) => setChosen((c) => (e.target.checked ? [...c, l] : c.filter((x) => x !== l)))}
+                />
+                {langName(l)}
+              </label>
+            ))}
+            {chosen.length > 1 && (
+              <span className="muted small">
+                Each language is saved separately: files get the language code in their name, folders get one folder per
+                language.
+              </span>
+            )}
+          </>
+        )}
         {error && <div className="error">{error}</div>}
         <div className="row" style={{ justifyContent: "flex-end" }}>
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={busy} onClick={go}>
+          <button className="primary" disabled={busy || !chosen.length} onClick={go}>
             {busy ? "Exporting…" : "Choose where…"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LanguagesDialog({
+  project,
+  langs,
+  onClose,
+  onTranslate,
+  onRemoved,
+}: {
+  project: ProjectInfo;
+  langs: string[];
+  onClose: () => void;
+  onTranslate: (langs: string[]) => void;
+  onRemoved: () => void;
+}) {
+  const current = project.profile.target_lang;
+  const [list, setList] = useState<string[]>(langs);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [add, setAdd] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const others = TARGET_LANGS.filter(([c]) => !list.includes(c) && c !== project.profile.source_lang);
+  async function remove(l: string) {
+    const ok = await ask(`Remove ${langName(l)} from this project? Its translations and lettered pages are deleted.`, {
+      kind: "warning",
+      okLabel: "Remove",
+    });
+    if (!ok) return;
+    try {
+      await api.removeLanguage(l);
+      setList((x) => x.filter((y) => y !== l));
+      setChecked((x) => x.filter((y) => y !== l));
+      onRemoved();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  return (
+    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="card modal">
+        <h2>Languages</h2>
+        <p className="muted small" style={{ margin: 0 }}>
+          Detection, OCR and cleaning are shared. Each language keeps its own translations, glossary and lettered pages,
+          so you can switch between them at any time.
+        </p>
+        {list.map((l) => (
+          <div key={l} className="row">
+            <label className="check grow">
+              <input
+                type="checkbox"
+                checked={checked.includes(l)}
+                onChange={(e) => setChecked((c) => (e.target.checked ? [...c, l] : c.filter((x) => x !== l)))}
+              />
+              {langName(l)}
+              {l === current && <span className="muted small"> (shown now)</span>}
+            </label>
+            {l !== current && <button onClick={() => remove(l)}>Remove</button>}
+          </div>
+        ))}
+        <div className="row">
+          <select className="grow" value={add} onChange={(e) => setAdd(e.target.value)}>
+            <option value="">Add a language…</option>
+            {others.map(([c, n]) => (
+              <option key={c} value={c}>
+                {n}
+              </option>
+            ))}
+          </select>
+          <button
+            disabled={!add}
+            onClick={() => {
+              setList((x) => [...x, add]);
+              setChecked((x) => [...x, add]);
+              setAdd("");
+            }}
+          >
+            Add
+          </button>
+        </div>
+        {error && <div className="error">{error}</div>}
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button onClick={onClose}>Close</button>
+          <button
+            className="primary"
+            disabled={!checked.length}
+            onClick={() => {
+              onClose();
+              onTranslate(list.filter((l) => checked.includes(l)));
+            }}
+          >
+            Translate {checked.length > 1 ? `into ${checked.length} languages` : "the checked language"}
           </button>
         </div>
       </div>

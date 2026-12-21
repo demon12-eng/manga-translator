@@ -8,6 +8,7 @@ use mt_backends::{
         detect::{self, Class, Detection},
         inpaint as fill,
         ocr::MangaOcr,
+        paddle::{PaddleRec, Script},
         textmask,
     },
 };
@@ -154,7 +155,28 @@ fn join_columns(mut v: Vec<Region>) -> Vec<Region> {
 
 // ---------------------------------------------------------------------- ocr
 
-pub fn ocr(project: &Project, page: &Page, model: &MangaOcr) -> Result<Vec<Region>> {
+/// The OCR model for a project's source language.
+pub enum Reader {
+    /// Japanese.
+    Manga(MangaOcr),
+    /// Every other language, one line at a time.
+    Paddle(PaddleRec, Script),
+}
+
+/// How text in a language is laid out, for cutting blocks into lines.
+pub fn script(lang: &str) -> Script {
+    match lang.split('-').next() {
+        Some("zh" | "ja") => Script::Cjk,
+        Some("ko") => Script::Hangul,
+        _ => Script::Spaced,
+    }
+}
+
+pub fn ocr(project: &Project, page: &Page, reader: &Reader) -> Result<Vec<Region>> {
+    let model = match reader {
+        Reader::Manga(m) => m,
+        Reader::Paddle(m, script) => return ocr_lines(project, page, m, *script),
+    };
     let img = util::load_rgb(&project.page_image(page))?;
     let mut regions = project.regions(page.id)?;
     for r in regions.iter_mut().filter(|r| !r.source_edited) {
@@ -187,6 +209,25 @@ pub fn ocr(project: &Project, page: &Page, model: &MangaOcr) -> Result<Vec<Regio
                 _ => false,
             };
             r.kind = if is_sound(&r.source_text) && !spoken { RegionKind::Sfx } else { RegionKind::FreeText };
+        }
+    }
+    Ok(regions)
+}
+
+/// OCR for languages other than Japanese. Text outside bubbles is
+/// narration: the sound-effect rules above are for kana.
+fn ocr_lines(project: &Project, page: &Page, model: &PaddleRec, script: Script) -> Result<Vec<Region>> {
+    let img = util::load_rgb(&project.page_image(page))?;
+    let mut regions = project.regions(page.id)?;
+    for r in regions.iter_mut().filter(|r| !r.source_edited) {
+        let b = rect(&r.bbox, 3, page.width, page.height);
+        let crop = imageops::crop_imm(&img, b[0], b[1], b[2] - b[0], b[3] - b[1]).to_image();
+        let read = model.read_block(&crop, script)?;
+        r.ocr_conf = Some(read.confidence as f64);
+        r.source_text = if has_words(&read.text) { read.text } else { String::new() };
+        r.review = None;
+        if !r.edited && r.kind != RegionKind::BubbleText {
+            r.kind = RegionKind::FreeText;
         }
     }
     Ok(regions)
@@ -866,5 +907,62 @@ mod tests {
         let below = Region::new(RegionKind::FreeText, [80, 185, 100, 60]);
         let a = beside(&[sfx, below], 0, 12.0, 500, 500);
         assert!(a.bounds()[3] <= 100.0, "goes above instead: {:?}", a.bounds());
+    }
+
+    /// Reads lettered text back with the real PaddleOCR models. Runs only
+    /// when `MT_MODELS` names the folder holding them.
+    #[test]
+    fn real_readers_read_lettered_text_back() {
+        let Ok(dir) = std::env::var("MT_MODELS") else { return };
+        let dir = std::path::Path::new(&dir);
+        let mut ts = Typesetter::new(None);
+        let cases = [
+            ("ppocr-v6-small", "en", "I CAN'T BELIEVE YOU CAME ALL THIS WAY JUST TO SEE ME!", false),
+            ("ppocr-latin", "es", "¿DE VERDAD VINISTE HASTA AQUÍ SOLO PARA VERME?", false),
+            ("ppocr-latin", "de", "DAS IST WIRKLICH SCHÖN, ABER ICH MUSS JETZT GEHEN.", false),
+            ("ppocr-cyrillic", "ru", "ТЫ ПРАВДА ПРИШЁЛ СЮДА ТОЛЬКО РАДИ МЕНЯ?", false),
+            ("ppocr-korean", "ko", "정말 나를 보러 여기까지 왔어?", false),
+            ("ppocr-v6-small", "zh", "你真的是为了见我才来这里的吗？", false),
+            ("ppocr-v6-small", "zh-hant", "你真的是為了見我才來這裡的嗎？", true),
+        ];
+        let mut misses = Vec::new();
+        for (model, lang, text, vertical) in cases {
+            let reader = PaddleRec::load(&dir.join(model), mt_backends::onnx::Device::Cpu).unwrap();
+            let (w, h) = if vertical { (260, 420) } else { (420, 260) };
+            let mut img = RgbImage::from_pixel(w, h, Rgb([255; 3]));
+            let style = Style {
+                font: if lang.starts_with('z') || lang == "ko" { "Noto Sans JP".into() } else { "Comic Neue".into() },
+                uppercase: false,
+                vertical,
+                ..Style::default()
+            };
+            let l = ts.layout(text, lang, &style, &Area::rect([10.0, 10.0, w as f32 - 20.0, h as f32 - 20.0]), 14.0, 40.0);
+            ts.draw(&mut img, &l);
+            if let Ok(d) = std::env::var("MT_DUMP") {
+                img.save(std::path::Path::new(&d).join(format!("ocr-{lang}.png"))).unwrap();
+                let (lines, _) = mt_backends::vision::paddle::text_lines(&img, script(lang));
+                eprintln!("{lang} lines: {lines:?}");
+            }
+            let read = reader.read_block(&img, script(lang)).unwrap();
+            let squash = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<Vec<_>>();
+            let (want, got) = (squash(text), squash(&read.text));
+            // One minus the edit distance, as a share of the longer text.
+            let mut row: Vec<usize> = (0..=got.len()).collect();
+            for (i, a) in want.iter().enumerate() {
+                let mut prev = row[0];
+                row[0] = i + 1;
+                for (j, b) in got.iter().enumerate() {
+                    let cur = row[j + 1];
+                    row[j + 1] = (prev + usize::from(a != b)).min(row[j] + 1).min(cur + 1);
+                    prev = cur;
+                }
+            }
+            let score = 1.0 - row[got.len()] as f32 / want.len().max(got.len()) as f32;
+            eprintln!("{lang}: {score:.2} {:?} ({:.2})", read.text, read.confidence);
+            if score < 0.8 {
+                misses.push(format!("{lang}: {:?}", read.text));
+            }
+        }
+        assert!(misses.is_empty(), "{misses:?}");
     }
 }

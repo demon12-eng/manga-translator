@@ -6,6 +6,25 @@ use anyhow::{bail, ensure, Context, Result};
 use mt_backends::{netgate, onnx::Device, secrets, translate::PromptStyle};
 use serde::{Deserialize, Serialize};
 
+/// Languages the app can read pages in, with the OCR model for each.
+pub const SOURCE_LANGS: &[(&str, &str)] = &[
+    ("ja", "manga-ocr"),
+    ("zh", "ppocr-v6-small"),
+    ("zh-hant", "ppocr-v6-small"),
+    ("en", "ppocr-v6-small"),
+    ("ko", "ppocr-korean"),
+    ("es", "ppocr-latin"),
+    ("fr", "ppocr-latin"),
+    ("de", "ppocr-latin"),
+    ("it", "ppocr-latin"),
+    ("pt", "ppocr-latin"),
+    ("pl", "ppocr-latin"),
+    ("nl", "ppocr-latin"),
+    ("id", "ppocr-latin"),
+    ("ru", "ppocr-cyrillic"),
+    ("uk", "ppocr-cyrillic"),
+];
+
 const STARTERS: &[&str] = &[
     include_str!("../../../profiles/local-gpu.toml"),
     include_str!("../../../profiles/local-cpu.toml"),
@@ -257,6 +276,15 @@ pub struct StyleRules {
 }
 
 impl Profile {
+    /// The OCR model for the source language. Japanese uses the profile's
+    /// choice; every other language has one reader.
+    pub fn ocr_model(&self) -> String {
+        match SOURCE_LANGS.iter().find(|(l, _)| *l == self.source_lang) {
+            Some((_, m)) if self.source_lang != "ja" => m.to_string(),
+            _ => self.ocr.model.clone(),
+        }
+    }
+
     pub fn parse(s: &str) -> Result<Self> {
         let p: Self = toml::from_str(s)?;
         p.validate()?;
@@ -265,7 +293,13 @@ impl Profile {
 
     pub fn validate(&self) -> Result<()> {
         ensure!(!self.name.trim().is_empty(), "The profile needs a name.");
-        ensure!(self.source_lang == "ja", "This version reads Japanese only (source_lang = \"ja\").");
+        ensure!(
+            SOURCE_LANGS.iter().any(|(l, _)| *l == self.source_lang),
+            "Pages in `{}` cannot be read yet. Supported: {}.",
+            self.source_lang,
+            SOURCE_LANGS.iter().map(|(l, _)| *l).collect::<Vec<_>>().join(", ")
+        );
+        ensure!(crate::project::valid_lang(&self.target_lang), "`{}` is not a language code.", self.target_lang);
         if let Some(h) = self.translate.remote_host()? {
             ensure!(
                 !self.local_only,

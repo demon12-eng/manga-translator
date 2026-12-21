@@ -143,12 +143,55 @@ pub fn language_name(code: &str) -> &str {
         "id" => "Indonesian",
         "vi" => "Vietnamese",
         "pl" => "Polish",
+        "nl" => "Dutch",
+        "uk" => "Ukrainian",
+        "th" => "Thai",
+        "tr" => "Turkish",
+        "ar" => "Arabic",
+        "hi" => "Hindi",
+        "sv" => "Swedish",
+        "cs" => "Czech",
+        "hu" => "Hungarian",
+        "ro" => "Romanian",
+        "el" => "Greek",
+        "he" => "Hebrew",
+        "fil" => "Filipino",
+        "ms" => "Malay",
         c => c,
+    }
+}
+
+/// The prompt's rule on forms of address, for the source language.
+fn honorifics_rule(source: &str, keep: bool) -> &'static str {
+    match (source.split('-').next().unwrap_or_default(), keep) {
+        ("ja", true) => "Keep Japanese honorifics such as -san, -kun and senpai.",
+        ("ja", false) => "Do not keep Japanese honorifics; express the relationship in natural wording.",
+        ("ko", true) => "Keep Korean forms of address such as -ssi, hyung, oppa, unnie and sunbae, romanised.",
+        ("ko", false) => "Do not keep Korean forms of address; express the relationship in natural wording.",
+        ("zh", true) => "Keep Chinese forms of address such as -ge, -jie, shixiong and shifu, romanised.",
+        ("zh", false) => "Do not keep Chinese forms of address; express the relationship in natural wording.",
+        _ => "Translate forms of address the way readers of the target language expect.",
     }
 }
 
 fn has_kana(s: &str) -> bool {
     s.chars().any(|c| matches!(c, '\u{3041}'..='\u{30fa}'))
+}
+
+/// True if a reply is plainly still in the source language: Japanese kana,
+/// Korean Hangul, or Chinese characters when the target writes none.
+fn still_in_source(source: &str, target: &str, s: &str) -> bool {
+    let lang = |c: &str| c.split('-').next().unwrap_or_default().to_string();
+    let (src, tgt) = (lang(source), lang(target));
+    if src == tgt {
+        return false;
+    }
+    match src.as_str() {
+        "ja" => has_kana(s),
+        "ko" => s.chars().any(|c| matches!(c, '\u{ac00}'..='\u{d7a3}')),
+        "zh" => tgt != "ja" && s.chars().any(|c| matches!(c, '\u{4e00}'..='\u{9fff}')),
+        _ => false,
+    }
 }
 
 /// Cleans one translated line; `None` if it is empty or still in the source language.
@@ -159,7 +202,7 @@ fn accept(req: &TranslateRequest, s: &str) -> Option<String> {
         .and_then(|x| x.strip_suffix('"'))
         .filter(|x| !x.contains('"'))
         .unwrap_or(s);
-    let untranslated = req.source_lang == "ja" && req.target_lang != "ja" && has_kana(s);
+    let untranslated = still_in_source(&req.source_lang, &req.target_lang, s);
     (!s.is_empty() && !untranslated).then(|| s.to_string())
 }
 
@@ -232,11 +275,7 @@ impl LlmTranslator {
                 json!({"id": l.id.to_string(), "kind": kind, "text": l.text})
             })
             .collect();
-        let honorifics = if req.keep_honorifics {
-            "Keep Japanese honorifics such as -san, -kun and senpai."
-        } else {
-            "Do not keep Japanese honorifics; express the relationship in natural wording."
-        };
+        let honorifics = honorifics_rule(&req.source_lang, req.keep_honorifics);
         let system = fill(
             &self.prompts.system,
             &[
