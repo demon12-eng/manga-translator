@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-21)
 
 - **Reader mode**: **Read** shows the pages full screen as a reader sees them,
   one page at a time or as one long scroll (the default for webtoons). Lettered

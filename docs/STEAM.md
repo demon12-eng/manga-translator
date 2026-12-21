@@ -74,7 +74,7 @@ password and Steam Guard, so you type those yourself:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1
 powershell -ExecutionPolicy Bypass -File scripts\steam\stage.ps1
-steamcmd +login <your Steam login> +run_app_build -desc "Ori's Manga Translator 0.1.1" "$PWD\scripts\steam\app_build_4994900.vdf" +quit
+steamcmd +login <your Steam login> +run_app_build -desc "Ori's Manga Translator 0.1.2" "$PWD\scripts\steam\app_build_4994900.vdf" +quit
 ```
 
 `stage.ps1` builds `release\steam\`: the portable zip's files (Visual C++
