@@ -198,3 +198,7 @@ See [THIRD_PARTY.md](THIRD_PARTY.md).
 - [docs/LETTERING.md](docs/LETTERING.md): the lettering rules and where they come from
 - [docs/SECURITY.md](docs/SECURITY.md): privacy, supply chain and the download audit
 - [Manga translator design document.md](Manga%20translator%20design%20document.md): the original design
+
+## Privacy
+
+The app collects nothing and has no telemetry. See [PRIVACY.md](PRIVACY.md).

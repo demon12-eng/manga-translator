@@ -106,9 +106,8 @@ delete the certificate from *Manage computer certificates* → *Trusted People*.
    bundled translation engine (llama.cpp server) on this computer."*
 5. Store listing: description, screenshots (at least one, 1366 × 768 or
    larger), category (Books & reference or Productivity), age rating
-   questionnaire, and a privacy policy URL. The app collects nothing; with a
-   cloud profile, page text goes to the provider the user chose, with their
-   own key. The privacy policy must say so.
+   questionnaire, and a privacy policy URL: [PRIVACY.md](../PRIVACY.md), at
+   <https://github.com/demon12-eng/manga-translator/blob/main/PRIVACY.md>.
 6. Pricing: free.
 
 ## Tested
