@@ -5,7 +5,10 @@
 ### 2026-12-21: page choice and slanted gutters (branch `linux-macos`)
 
 - **Pick several pages**: `Ctrl`+click adds or removes a page, `Shift`+click
-  picks a run; **These N pages** and **Redo from…** act on all of them.
+  picks a run; **These N pages** acts on all of them.
+- **Redo…** replaces *Redo from…*: choose a step for the page shown (or the
+  picked pages) or for all pages, each named with what it also redoes
+  ("Translation, then lettering"). All pages asks first.
 - **Export some pages**: all pages, translated pages only, or numbers as in a
   print dialog (`2, 4, 6, 10-12`; the picked pages are filled in). Exported
   files keep their page numbers. Command line: `--pages`.

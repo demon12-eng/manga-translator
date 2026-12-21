@@ -48,6 +48,11 @@ editor you can:
 
 - pick several pages with `Ctrl`+click (or a run of pages with `Shift`+click)
   and translate or redo just those;
+- stop at any time, or close the app, and continue later: **Translate all**
+  does only what is not done yet;
+- **Redo…** one step (detection, reading, translation, cleaning or lettering)
+  for the page shown, the picked pages or all pages. Steps that use its result
+  are redone too; your own edits are kept;
 - switch between the original, cleaned and translated page;
 - fix the Japanese or the translation of any bubble (the page is re-lettered at once);
 - move, resize, draw (`R`) or delete boxes, and drag rows to change the reading order;

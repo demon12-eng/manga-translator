@@ -165,6 +165,20 @@ export default function Editor({
     setPageId(id);
   }
 
+  /** "some:translate" redoes translation for the chosen pages, "all:translate" for every page. */
+  async function redo(choice: string) {
+    const [scope, stage] = choice.split(":") as ["some" | "all", Stage];
+    if (!stage) return;
+    if (scope === "all") {
+      const ok = await ask(
+        `Redo on all ${pages.length} pages: ${REDO[stage].toLowerCase()}?\n\nResults already there are replaced. Your own edits (text, boxes, painted masks) are kept.`,
+        { kind: "warning", okLabel: "Redo" },
+      );
+      if (!ok) return;
+    }
+    await run({ pages: scope === "all" ? null : chosen, from: stage });
+  }
+
   /** Runs the pipeline; true if it finished without being stopped. */
   async function run(
     opts: { pages?: number[] | null; from?: Stage | null; until?: Stage | null } = {},
@@ -388,15 +402,24 @@ export default function Editor({
             <select
               value=""
               disabled={!page}
-              title={`Redo a step and everything after it, for ${chosen.length > 1 ? `pages ${seqs}` : "this page"}`}
-              onChange={(e) => run({ pages: chosen, from: e.target.value as Stage })}
+              title="Redo one step, even where it is done, and the steps that use its result"
+              onChange={(e) => redo(e.target.value)}
             >
-              <option value="">Redo from…</option>
-              {STAGES.map((s) => (
-                <option key={s} value={s}>
-                  {STAGE_NAMES[s]}
-                </option>
-              ))}
+              <option value="">Redo…</option>
+              <optgroup label={chosen.length > 1 ? `These ${chosen.length} pages (${seqs})` : `This page (${page?.seq ?? ""})`}>
+                {STAGES.map((s) => (
+                  <option key={s} value={`some:${s}`}>
+                    {REDO[s]}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={`All ${pages.length} pages`}>
+                {STAGES.map((s) => (
+                  <option key={s} value={`all:${s}`}>
+                    {REDO[s]}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </>
         )}
@@ -665,6 +688,15 @@ const FORMATS: [ExportFormat, string][] = [
   ["txt", "Script as text"],
   ["json", "Script as JSON"],
 ];
+
+/** What redoing each step also redoes: the steps that use its result. */
+const REDO: Record<Stage, string> = {
+  detect: "Detection, then everything after",
+  ocr: "Reading the text, then translation, cleaning and lettering",
+  translate: "Translation, then lettering",
+  inpaint: "Cleaning, then lettering",
+  typeset: "Lettering",
+};
 
 /** Page numbers as short ranges: 1, 2, 3, 5 → "1-3, 5". */
 function ranges(nums: number[]): string {
