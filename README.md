@@ -191,8 +191,11 @@ projects or logs. Details: [docs/SECURITY.md](docs/SECURITY.md).
 ## Licences
 
 The app is Apache-2.0 ([LICENSE](LICENSE)). Models are downloaded separately and
-keep their own licences. Note the **PLaMo Community License** (free for
-personal and other non-commercial use) and the **GPL-3.0** text-mask weights.
+keep their own licences. Note the **PLaMo Community License**: free for
+personal use; commercial use needs registration with Preferred Networks.
+If you publish a whole translated book made with PLaMo, say so in the book
+(for example on the copyright page). The app is **Built with PLaMo**.
+Also note the **GPL-3.0** text-mask weights.
 See [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Documentation

@@ -10,6 +10,7 @@ later.
 | App ID | 4994900 |
 | Windows depot | 4994901 ("Ori's Manga Translator Windows", Windows, 64-bit only) |
 | Store package | 1732710 (still a paid-type package; see "Making it free") |
+| Supporter Pack DLC | app 5937110, package 2039219, depot 5937110 (wallpapers) |
 | Install folder | `Oris Manga Translator` |
 | Launch option | `Manga Translator.exe`, Windows, 64-bit, x86 |
 
@@ -22,19 +23,54 @@ later.
   no text on capsules other than the name, so the speech bubbles are empty.
 - Shortcut and app icons.
 
+## Supporter Pack
+
+The app is free with every feature. The **Supporter Pack** DLC (app 5937110) is
+an optional paid way to say thanks: it unlocks nothing in the app and adds
+eight kitty wallpapers (pastel and night; 1920×1080, 2560×1440, 3840×2160 and
+a 1179×2556 phone size) in a `Supporter Pack Wallpapers` folder in the install
+folder. Its store page, images, screenshots, supported system (Windows 64-bit)
+and depot are set up; its content survey follows the base app's.
+
+The wallpapers live in `release\supporter-pack\Supporter Pack Wallpapers\`
+(not in git). They were drawn from `app/src-tauri/icons/icon.svg` with the same
+canvas generator as the store art.
+
+### PLaMo licence
+
+Earning money from an app built around PLaMo counts as commercial use under
+the PLaMo Community License. That is allowed free of charge if the licensee:
+
+- registers first on Preferred Networks' form (linked from the licence,
+  plamo.preferredai.jp/info/plamo-community-license-en), and
+- has yearly revenue under ¥1 billion (with affiliates).
+
+The product must also say **"Built with PLaMo"**: the app's home screen,
+README and Steam About text now do. Register before setting a price on the
+Supporter Pack.
+
 ## Still to do (account owner)
 
 1. **Library logo position:** Graphical Assets → Library → *Open Placement
    Tool* opens a pop-up; pick bottom-left and save.
-2. **Making it free:** Steam only makes an app free when the app is created
+2. **Supporter Pack price and release date:** register with Preferred
+   Networks (above), then Package 2039219 → *Propose Pricing*; set the
+   planned release date for both the app and the pack.
+3. **Making it free:** Steam only makes an app free when the app is created
    that way, or through a support request ("Switching a game from Paid to
    Free" in the Free To Play docs). Ask Valve to switch app 4994900 to Free to
-   Play before release.
-3. **Store tags:** edit them on the store page itself (sign in to
+   Play before release. Suggested message (Steamworks → Support → Help with
+   publishing):
+
+   > Please switch my unreleased app 4994900 (Ori's Manga Translator) to Free
+   > to Play. It was created as a paid app by mistake, has never been released
+   > and has no purchasers. Its paid Supporter Pack DLC (5937110) should stay
+   > paid. Thank you.
+4. **Store tags:** edit them on the store page itself (sign in to
    store.steampowered.com, open the app in beta mode).
-4. **Publish Steamworks settings:** App Admin → Publish, so the new name,
+5. **Publish Steamworks settings:** App Admin → Publish, so the new name,
    install folder, launch option and depot settings take effect.
-5. **Upload the build** (below), set it live on the `default` branch, then
+6. **Upload the build** (below), set it live on the `default` branch, then
    submit the store page and build for review.
 
 ## Uploading a build
@@ -48,7 +84,8 @@ powershell -ExecutionPolicy Bypass -File scripts\release.ps1
 steamcmd +login <your Steam login> +run_app_build "$PWD\scripts\steam\app_build_4994900.vdf" +quit
 ```
 
-The script uploads `release\Manga-Translator-0.1.0-windows-x64\` (the same
+The script uploads `release\Manga-Translator-0.1.0-windows-x64\` to the app's
+depot and `release\supporter-pack\` to the Supporter Pack depot. The app files are the same
 files as the portable zip, Visual C++ runtime included, so no Steam redist is
 needed). Logs go to `target-steam\`. Then, in Steamworks → SteamPipe →
 Builds, set the new build live on `default`.

@@ -285,7 +285,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
               </div>
             ))}
           </div>
-          {info && <span className="muted small">Version {info.version}</span>}
+          {info && <span className="muted small">Version {info.version} · Built with PLaMo</span>}
         </div>
       </div>
     </>

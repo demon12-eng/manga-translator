@@ -17,5 +17,17 @@
 				"recursive" "1"
 			}
 		}
+		// Supporter Pack DLC (app 5937110): wallpapers, installed into
+		// "Supporter Pack Wallpapers" only for people who own the DLC.
+		"5937110"
+		{
+			"ContentRoot" "..\..\release\supporter-pack\"
+			"FileMapping"
+			{
+				"LocalPath" "*"
+				"DepotPath" "."
+				"recursive" "1"
+			}
+		}
 	}
 }

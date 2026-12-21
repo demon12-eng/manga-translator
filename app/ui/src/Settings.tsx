@@ -268,7 +268,7 @@ function Models() {
     setNote(null);
     if (what === "download") {
       const ok = await ask(
-        `Download ${m.name}?\n\nSize: ${size(m.size)}\nFrom: ${[...new Set(m.hosts)].join(", ")}\nLicence: ${m.license}${m.note ? `\n\n${m.note}` : ""}\n\nEach file is checked against its pinned SHA-256 and inspected before use.`,
+        `Download ${m.name}?\n\nSize: ${size(m.size)}\nFrom: ${[...new Set(m.hosts)].join(", ")}\nLicence: ${m.license}\n${m.license_url}${m.note ? `\n\n${m.note}` : ""}\n\nBy downloading, you agree to this licence. Each file is checked against its pinned SHA-256 and inspected before use.`,
         { title: "Download a model", kind: "info", okLabel: "Download" },
       );
       if (!ok) return;
