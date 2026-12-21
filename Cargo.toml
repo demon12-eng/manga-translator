@@ -29,10 +29,12 @@ keyring = "4"
 natord = "1"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "tls-native"] }
 ndarray = "0.17"
+percent-encoding = "2"
 pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_latest", "thread_safe"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "native-tls"] }
 rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 avif-parse = "2.1"
+roxmltree = "0.21"
 rpassword = "7"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

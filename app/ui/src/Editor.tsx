@@ -232,7 +232,7 @@ export default function Editor({
   async function addPages() {
     const r = await open({
       multiple: true,
-      filters: [{ name: "Manga pages", extensions: ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar"] }],
+      filters: [{ name: "Manga pages", extensions: ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar", "epub"] }],
     });
     if (!r) return;
     setStatus("Importing…");

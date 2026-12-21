@@ -1,7 +1,8 @@
-//! Copies pages into a project from images, folders, archives and PDFs.
+//! Copies pages into a project from images, folders, archives, PDFs and EPUBs.
 //! Nothing here trusts file names or sizes found inside an archive.
 
 use std::{
+    collections::{HashMap, HashSet},
     io::Read,
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -41,7 +42,7 @@ fn is_page(name: &str) -> bool {
 /// True if the path is something [`import`] can read.
 pub fn is_supported(p: &Path) -> bool {
     let e = ext(&p.to_string_lossy());
-    p.is_dir() || IMAGES.contains(&e.as_str()) || ["cbz", "zip", "cbr", "rar", "pdf"].contains(&e.as_str())
+    p.is_dir() || IMAGES.contains(&e.as_str()) || ["cbz", "zip", "cbr", "rar", "pdf", "epub"].contains(&e.as_str())
 }
 
 struct Importer<'a> {
@@ -72,6 +73,7 @@ pub fn import(
             _ if p.is_dir() => i.folder(p)?,
             "cbz" | "zip" => i.zip(p)?,
             "cbr" | "rar" => i.rar(p)?,
+            "epub" => i.epub(p)?,
             "pdf" => i.pdf(p, pdfium)?,
             e if IMAGES.contains(&e) => i.file(p)?,
             _ => bail!("{} is not a supported file", p.display()),
@@ -108,28 +110,65 @@ impl Importer<'_> {
         files.iter().try_for_each(|f| self.file(f))
     }
 
-    fn zip(&mut self, p: &Path) -> Result<()> {
+    /// Opens an archive and lists its files. Names are only used to sort and
+    /// look up entries, never as paths on this computer.
+    fn open_zip(&mut self, p: &Path) -> Result<(Zip, Vec<(usize, String)>)> {
         let mut z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(p)?))
             .with_context(|| p.display().to_string())?;
-        let mut names: Vec<(usize, String)> = Vec::new();
+        let mut names = Vec::new();
         for i in 0..z.len() {
             let e = z.by_index_raw(i)?;
             let Ok(n) = e.name() else {
                 self.report.warnings.push("An entry with an unsafe name was skipped.".into());
                 continue;
             };
-            if e.is_file() && is_page(&n) {
+            if e.is_file() {
                 names.push((i, n.trim_start_matches("./").to_string()));
             }
         }
-        names.sort_by(|a, b| natord::compare_ignore_case(&a.1, &b.1));
-        for (i, n) in names {
-            let e = z.by_index(i).with_context(|| n.clone())?;
-            let mut b = Vec::new();
-            // The size in the header may be false, so the read itself is limited.
-            e.take(MAX_FILE + 1).read_to_end(&mut b).with_context(|| n.clone())?;
-            ensure!(b.len() as u64 <= MAX_FILE, "{n} unpacks to more than 200 MB");
+        Ok((z, names))
+    }
+
+    fn zip(&mut self, p: &Path) -> Result<()> {
+        let (mut z, names) = self.open_zip(p)?;
+        let mut pages: Vec<_> = names.into_iter().filter(|(_, n)| is_page(n)).collect();
+        pages.sort_by(|a, b| natord::compare_ignore_case(&a.1, &b.1));
+        for (i, n) in pages {
+            let b = read_entry(&mut z, i, &n, MAX_FILE)?;
             self.page(&n, &b)?;
+        }
+        Ok(())
+    }
+
+    /// Pages in the book's reading order: the pictures of each part of its
+    /// spine. Books whose order cannot be read fall back to file name order.
+    fn epub(&mut self, p: &Path) -> Result<()> {
+        let (mut z, names) = self.open_zip(p)?;
+        let index: HashMap<String, usize> = names.iter().map(|(i, n)| (n.clone(), *i)).collect();
+        let order = match epub_order(&mut z, &index) {
+            Ok(o) if !o.is_empty() => o,
+            Ok(_) => bail!("{} has no page pictures. Only comic books with one picture per page can be translated.", p.display()),
+            Err(e) => {
+                self.report.warnings.push(format!("The book's page order could not be read ({e:#}), so pages follow file names."));
+                let mut pages: Vec<String> = names.into_iter().map(|(_, n)| n).filter(|n| is_page(n)).collect();
+                pages.sort_by(|a, b| natord::compare_ignore_case(a, b));
+                pages
+            }
+        };
+        let locked = epub_locked(&mut z, &index);
+        let mut seen = HashSet::new();
+        for n in order {
+            if !seen.insert(n.clone()) {
+                continue;
+            }
+            ensure!(!locked.contains(&n), "{} is protected by DRM. Only DRM-free books can be imported.", p.display());
+            match index.get(&n) {
+                Some(&i) => {
+                    let b = read_entry(&mut z, i, &n, MAX_FILE)?;
+                    self.page(&n, &b)?;
+                }
+                None => self.report.warnings.push(format!("{n} is listed in the book but missing from it.")),
+            }
         }
         Ok(())
     }
@@ -269,6 +308,153 @@ impl Importer<'_> {
     }
 }
 
+type Zip = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
+
+/// Reads one entry, at most `limit` bytes. The size in the header may be
+/// false, so the read itself is limited.
+fn read_entry(z: &mut Zip, i: usize, name: &str, limit: u64) -> Result<Vec<u8>> {
+    let e = z.by_index(i).with_context(|| name.to_string())?;
+    let mut b = Vec::new();
+    e.take(limit + 1).read_to_end(&mut b).with_context(|| name.to_string())?;
+    ensure!(b.len() as u64 <= limit, "{name} unpacks to more than {} MB", limit >> 20);
+    Ok(b)
+}
+
+/// Text files of a book: its index and its pages' markup.
+const MAX_TEXT: u64 = 8 << 20;
+
+fn read_text(z: &mut Zip, index: &HashMap<String, usize>, name: &str) -> Result<String> {
+    let i = *index.get(name).with_context(|| format!("{name} is missing"))?;
+    Ok(String::from_utf8_lossy(&read_entry(z, i, name, MAX_TEXT)?).into_owned())
+}
+
+fn xml(text: &str) -> Result<roxmltree::Document<'_>> {
+    let o = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    Ok(roxmltree::Document::parse_with_options(text, o)?)
+}
+
+/// The folder part of a path inside the book, with its slash.
+fn folder_of(path: &str) -> &str {
+    path.rfind('/').map_or("", |i| &path[..=i])
+}
+
+/// Turns a link found in `folder` into a path inside the book. Links to the
+/// web, inline data and links above the book's top are refused.
+fn resolve(folder: &str, href: &str) -> Option<String> {
+    let href = href.trim().split(['#', '?']).next()?;
+    if href.is_empty() || href.contains(':') {
+        return None;
+    }
+    let mut parts: Vec<String> = match href.starts_with('/') {
+        true => Vec::new(),
+        false => folder.split('/').filter(|s| !s.is_empty()).map(String::from).collect(),
+    };
+    for seg in href.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(percent_encoding::percent_decode_str(s).decode_utf8().ok()?.into_owned()),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Pictures a page's markup shows, in order: `<img src>` and SVG `<image href>`.
+/// Read as plain text, since book pages are often not strict XML.
+fn pictures_in(markup: &str) -> Vec<String> {
+    let low = markup.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(k) = low[at..].find('<') {
+        let start = at + k + 1;
+        let end = low[start..].find('>').map_or(low.len(), |e| start + e);
+        let tag = &low[start..end];
+        let name_len = tag.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(tag.len());
+        let wanted: &[&str] = match &tag[..name_len] {
+            "img" => &["src"],
+            "image" | "svg:image" => &["xlink:href", "href"],
+            _ => &[],
+        };
+        // Attribute names are found in the lower-cased copy, values read from the original.
+        for attr in wanted {
+            let Some(v) = attr_value(tag, &markup[start..end], attr) else { continue };
+            out.push(v);
+            break;
+        }
+        at = end;
+    }
+    out
+}
+
+fn attr_value(low: &str, orig: &str, attr: &str) -> Option<String> {
+    let mut from = 0;
+    while let Some(k) = low[from..].find(attr) {
+        let i = from + k;
+        from = i + attr.len();
+        let before = low[..i].chars().last();
+        if !before.is_some_and(char::is_whitespace) {
+            continue;
+        }
+        let rest = low[from..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else { continue };
+        let skip = low.len() - rest.trim_start().len();
+        let q = orig[skip..].chars().next()?;
+        if q != '"' && q != '\'' {
+            continue;
+        }
+        let v = &orig[skip + 1..];
+        return Some(v[..v.find(q)?].to_string());
+    }
+    None
+}
+
+/// The book's pictures in reading order: the spine of its package file,
+/// each part either a picture or a page showing pictures.
+fn epub_order(z: &mut Zip, index: &HashMap<String, usize>) -> Result<Vec<String>> {
+    let container = read_text(z, index, "META-INF/container.xml")?;
+    let opf_path = xml(&container)?
+        .descendants()
+        .find(|n| n.has_tag_name("rootfile"))
+        .and_then(|n| n.attribute("full-path"))
+        .context("the container names no package file")?
+        .to_string();
+    let opf = read_text(z, index, &opf_path)?;
+    let doc = xml(&opf).with_context(|| opf_path.clone())?;
+    let base = folder_of(&opf_path);
+    let manifest: HashMap<&str, (String, &str)> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("item"))
+        .filter_map(|n| Some((n.attribute("id")?, (resolve(base, n.attribute("href")?)?, n.attribute("media-type").unwrap_or("")))))
+        .collect();
+    let spine: Vec<&str> = doc.descendants().filter(|n| n.has_tag_name("itemref")).filter_map(|n| n.attribute("idref")).collect();
+    ensure!(!spine.is_empty(), "the package file has no spine");
+    let mut out = Vec::new();
+    for id in spine {
+        let Some((path, kind)) = manifest.get(id) else { continue };
+        if kind.starts_with("image/") || is_page(path) {
+            out.push(path.clone());
+        } else if index.contains_key(path) {
+            let markup = read_text(z, index, path)?;
+            out.extend(pictures_in(&markup).iter().filter_map(|h| resolve(folder_of(path), h)).filter(|p| is_page(p)));
+        }
+        ensure!(out.len() <= MAX_PAGES, "the book has more than {MAX_PAGES} pages");
+    }
+    Ok(out)
+}
+
+/// Files the book says are encrypted. Font scrambling also lists fonts here,
+/// which do not matter; a listed page picture means the book has DRM.
+fn epub_locked(z: &mut Zip, index: &HashMap<String, usize>) -> HashSet<String> {
+    let Ok(text) = read_text(z, index, "META-INF/encryption.xml") else { return HashSet::new() };
+    let Ok(doc) = xml(&text) else { return HashSet::new() };
+    doc.descendants()
+        .filter(|n| n.has_tag_name("CipherReference"))
+        .filter_map(|n| resolve("", n.attribute("URI")?))
+        .collect()
+}
+
 /// The library can be bound only once per process.
 fn pdfium(lib: &Path) -> Result<&'static Pdfium> {
     static P: OnceLock<Pdfium> = OnceLock::new();
@@ -383,6 +569,93 @@ mod tests {
         let widths: Vec<u32> = p.pages().unwrap().iter().map(|p| p.width).collect();
         assert_eq!(widths, [15, 20, 30]);
         assert!(!d.path().join("evil.png").exists() && !d.path().parent().unwrap().join("evil.png").exists());
+    }
+
+    fn write_zip(f: &Path, entries: &[(&str, Vec<u8>)]) {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(f).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        for (n, b) in entries {
+            z.start_file(*n, o).unwrap();
+            z.write_all(b).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    fn widths(p: &Project) -> Vec<u32> {
+        p.pages().unwrap().iter().map(|p| p.width).collect()
+    }
+
+    const CONTAINER: &str = r#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#;
+
+    #[test]
+    fn epub_pages_follow_the_spine() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("book.epub");
+        let opf = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <manifest>
+    <item id="p1" href="Text/p1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p2" href="Text/p2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p3" href="Text/p3.xhtml" media-type="application/xhtml+xml"/>
+    <item id="pic" href="Images/p1.png" media-type="image/png"/>
+  </manifest>
+  <spine page-progression-direction="rtl">
+    <itemref idref="p1"/><itemref idref="p2"/><itemref idref="p3" linear="no"/><itemref idref="pic"/>
+  </spine>
+</package>"#;
+        let page = |body: &str| format!("<!DOCTYPE html>\n<html><body>&nbsp;{body}</body></html>").into_bytes();
+        write_zip(
+            &f,
+            &[
+                ("mimetype", b"application/epub+zip".to_vec()),
+                ("META-INF/container.xml", CONTAINER.as_bytes().to_vec()),
+                ("OEBPS/content.opf", opf.as_bytes().to_vec()),
+                ("OEBPS/Text/p1.xhtml", page(r#"<IMG class="x" SRC='../Images/p9.png'/>"#)),
+                (
+                    "OEBPS/Text/p2.xhtml",
+                    page(r#"<svg><image width="1" xlink:href="../Images/p%2010.png#a"/></svg><img src="http://x/y.png"/>"#),
+                ),
+                ("OEBPS/Text/p3.xhtml", page(r#"<img src="../../../outside.png"/><img src="../Images/p9.png"/>"#)),
+                ("OEBPS/Images/p1.png", png(13, 20, 1)),
+                ("OEBPS/Images/p9.png", png(11, 20, 2)),
+                ("OEBPS/Images/p 10.png", png(12, 20, 3)),
+                ("OEBPS/Images/logo.png", png(19, 20, 4)),
+            ],
+        );
+        let (p, r) = run(d.path(), &Profile::default(), &f);
+        let r = r.unwrap();
+        // Spine order, not file names; a repeated picture, a web link, a link
+        // above the book and an unlisted logo are all left out.
+        assert_eq!(widths(&p), [11, 12, 13], "{r:?}");
+        assert!(r.warnings.is_empty(), "{r:?}");
+    }
+
+    #[test]
+    fn epub_without_an_index_uses_file_names_and_drm_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("loose.epub");
+        write_zip(&f, &[("img/10.png", png(14, 20, 1)), ("img/2.png", png(12, 20, 1))]);
+        let (p, r) = run(d.path(), &Profile::default(), &f);
+        assert_eq!((widths(&p), r.unwrap().warnings.len()), (vec![12, 14], 1));
+
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("locked.epub");
+        let opf = r#"<package><manifest><item id="a" href="a.png" media-type="image/png"/></manifest><spine><itemref idref="a"/></spine></package>"#;
+        let enc = r#"<encryption><EncryptedData><CipherData><CipherReference URI="OEBPS/a.png"/></CipherData></EncryptedData></encryption>"#;
+        write_zip(
+            &f,
+            &[
+                ("META-INF/container.xml", CONTAINER.as_bytes().to_vec()),
+                ("META-INF/encryption.xml", enc.as_bytes().to_vec()),
+                ("OEBPS/content.opf", opf.as_bytes().to_vec()),
+                ("OEBPS/a.png", png(5, 5, 1)),
+            ],
+        );
+        let (_, r) = run(d.path(), &Profile::default(), &f);
+        assert!(format!("{:#}", r.unwrap_err()).contains("DRM"));
     }
 
     #[test]

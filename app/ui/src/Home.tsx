@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, message, type Profile, type ProjectInfo, type Recent } from "./api";
 
-const FILES = ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar"];
+const FILES = ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar", "epub"];
 
 export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) => void; onSettings: () => void }) {
   const [recent, setRecent] = useState<Recent[]>([]);
@@ -108,13 +108,13 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
             <h2>New project</h2>
             {inputs.length === 0 ? (
               <div className={`drop ${over ? "over" : ""}`}>
-                <p style={{ marginTop: 0 }}>Drop pages, a folder, a PDF or a CBZ / CBR file here</p>
+                <p style={{ marginTop: 0 }}>Drop pages, a folder, a PDF, a CBZ / CBR or an EPUB here</p>
                 <div className="row" style={{ justifyContent: "center" }}>
                   <button onClick={pickFiles}>Choose files…</button>
                   <button onClick={pickFolder}>Choose a folder…</button>
                 </div>
                 <p className="muted small" style={{ marginBottom: 0 }}>
-                  JPG, PNG, WebP, AVIF, {info?.pdf === false ? "" : "PDF, "}CBZ, CBR
+                  JPG, PNG, WebP, AVIF, {info?.pdf === false ? "" : "PDF, "}CBZ, CBR, EPUB
                   {info?.pdf === false ? " (PDF needs PDFium: Settings → Models)" : ""}
                 </p>
               </div>

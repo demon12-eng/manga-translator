@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### 2026-12-20: EPUB import
+
+- Comic EPUBs are imported like CBZ files. Pages follow the book's reading
+  order (its spine), taking the pictures each page shows (`<img>` or SVG
+  `<image>`); repeated pictures, web links and pictures not on any page are
+  left out.
+- A book without a readable index falls back to file name order, with a
+  warning. Text-only books and books with DRM are refused with a plain message.
+
 ### 2026-12-20: fixes from a first real book, own model files
 
 - Columns of one block of text, boxed separately by the detector, are joined

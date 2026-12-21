@@ -32,7 +32,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Translate a chapter: images, a folder, CBZ, CBR, PDF or an existing project.
+    /// Translate a chapter: images, a folder, CBZ, CBR, PDF, EPUB or an existing project.
     Run {
         input: PathBuf,
         /// Profile name or a .toml file. Defaults to the project's own.
