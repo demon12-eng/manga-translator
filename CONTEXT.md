@@ -3,7 +3,7 @@
 Working notes for whoever picks this project up next, person or AI. Update
 this file with every push.
 
-## Where things stand (2026-12-20)
+## Where things stand (2026-12-21)
 
 | Part | State |
 | --- | --- |
@@ -12,7 +12,7 @@ this file with every push.
 | Typesetting (`crates/typeset`) | Done: bubble-shaped layout, breaks where a reader pauses, syllable hyphenation as a last resort, kinsoku, vertical CJK, outlines, crossbar-I rule, shout and aside sizes taken from the original lettering. Rules and their sources: [docs/LETTERING.md](docs/LETTERING.md). |
 | Models and registry (`crates/models`) | Done: pinned registry, downloader, hash and structure checks. |
 | CLI (`mtl`) | Done. |
-| Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. No installer yet. |
+| Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. Portable zip and NSIS installer from `scripts/release.ps1`. |
 | macOS and Linux | Builds are planned for; nothing has been run there. |
 
 ### Verified on the development machine
@@ -40,6 +40,10 @@ for llama.cpp).
   change where none was due) and on a third synthetic page with a shout lettered
   twice the usual size and a small aside: the shout came out large in the shout
   font, the aside stayed small, and lines broke at commas and phrase ends.
+- Release zip (`scripts/release.ps1`): unpacked and started, the window shows
+  the home screen, and the C++ runtime and DirectML DLLs load from the app's
+  own folder, not from Windows. The NSIS files the Tauri CLI downloads passed
+  the hash check built into the CLI.
 - Not tried in the app: the native file dialogs and drag and drop (they cannot
   be driven remotely; the commands behind them were called directly), model
   download from the Models tab, saving an API key.
@@ -91,8 +95,9 @@ for llama.cpp).
 
 ## Next steps
 
-1. Installer: `npx tauri build` makes an NSIS installer, but downloads NSIS
-   from GitHub first; check those files like the models before using it.
+1. Run the installer on a clean Windows (Windows Sandbox or another PC) and
+   check install, Start menu entry and uninstall. Code signing, to avoid the
+   SmartScreen warning.
 2. Test with a real API key (the user enters it), a CBR with pages, an AVIF file.
 3. Release builds for Linux and macOS; installer.
 4. Add more models to the registry after the same audit as the others.

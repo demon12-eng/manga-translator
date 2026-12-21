@@ -20,3 +20,7 @@ secret.txt
 
 # Local test pages and results, never committed
 /test/
+
+# Release builds: staged runtime DLLs and the packaged zip and installer
+/app/src-tauri/redist/
+/release/

@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "redist/DirectML.dll": "DirectML.dll",
+      "redist/msvcp140.dll": "msvcp140.dll",
+      "redist/msvcp140_1.dll": "msvcp140_1.dll",
+      "redist/vcruntime140.dll": "vcruntime140.dll",
+      "redist/vcruntime140_1.dll": "vcruntime140_1.dll",
+      "redist/mtl.exe": "mtl.exe"
+    }
+  }
+}

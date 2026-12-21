@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 2026-12-21: release build
+
+- `scripts/release.ps1` builds a portable zip and an installer. Both carry
+  Microsoft's C++ runtime and DirectML next to the exe, so the app starts on a
+  PC without the Visual C++ Redistributable; each DLL's Microsoft signature is
+  checked first. The installer now also carries `DirectML.dll` and `mtl.exe`.
+
 ### 2026-12-20: EPUB import
 
 - Comic EPUBs are imported like CBZ files. Pages follow the book's reading

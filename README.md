@@ -57,6 +57,26 @@ editor you can:
 Settings has profiles, API keys (kept in the system keychain) and the model
 manager, which shows each model's size, host and licence before downloading.
 
+### Release build (Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1
+```
+
+This writes two files to `release\`:
+
+- `Manga-Translator-<version>-windows-x64.zip`: the portable app. Unzip it
+  anywhere and run `Manga Translator.exe`; nothing is installed.
+- `Manga-Translator-<version>-windows-x64-setup.exe`: an installer that adds a
+  Start menu entry and an uninstaller, and installs WebView2 if it is missing.
+  It needs no administrator rights.
+
+Both carry Microsoft's C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`) and
+`DirectML.dll` next to the exe, so a PC without the Visual C++ Redistributable
+can run the app. The script copies them from the local Visual Studio install
+and refuses any that lack a valid Microsoft signature. Settings, models and
+recent projects are kept in `%USERPROFILE%\.manga-translator` either way.
+
 ## Quick start (command line)
 
 The command line alone needs Rust 1.88 or newer (and the Visual Studio C++
