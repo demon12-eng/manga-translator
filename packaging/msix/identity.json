@@ -1,7 +1,7 @@
 {
-  "_comment": "Package identity. Replace with the values Partner Center shows under Product management > Product identity before a Store build. These defaults only make a test package.",
-  "name": "MangaTranslator.Test",
-  "publisher": "CN=Manga Translator Test",
-  "publisherDisplayName": "Manga Translator (test build)",
-  "displayName": "Manga Translator"
+  "_comment": "Package identity from Partner Center (Product management > Product identity) for Store ID 9N5NH7LD0DCW.",
+  "name": "OrianApps.OrisMangaTranslator",
+  "publisher": "CN=9971AB73-039F-4837-8A8D-0474C5979733",
+  "publisherDisplayName": "Orian Apps",
+  "displayName": "Ori's Manga Translator"
 }

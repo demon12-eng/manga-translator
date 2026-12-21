@@ -145,8 +145,10 @@ for llama.cpp).
 - The app may later be offered free on Steam; nothing is done for that yet.
 - Microsoft Store: the owner has a Partner Center account and a reserved app
   name. `scripts\msix.ps1` builds the MSIX (llama-server and PDFium bundled
-  inside it under `runtimes\`); see `docs/MSIX.md`. Waiting for the Partner
-  Center identity values, then the submission.
+  inside it under `runtimes\`); see `docs/MSIX.md`. Store name *Ori's Manga
+  Translator*, ID 9N5NH7LD0DCW, publisher *Orian Apps*; submission in draft.
+- The repository is public (since 2026-12-21). History was rewritten so every
+  commit is by `demon12-eng` with the GitHub noreply email; commit as that.
 - App icon: a cat-eared girl drawn as SVG (`assets/icon/icon.svg`). Every size
   in `app/src-tauri/icons` is made from it with `npx tauri icon` (render the
   SVG to a 1024 px PNG first); the MSIX tiles come from `icons/icon.png`.

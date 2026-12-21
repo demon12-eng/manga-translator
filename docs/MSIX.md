@@ -39,9 +39,9 @@ schema. Set `CARGO_TARGET_DIR` to build while a copy of the app is running.
 
 ## Package identity
 
-`packaging\msix\identity.json` holds the identity. The values in the
-repository only make a test package. Before a Store build, copy these from
-Partner Center (*Apps and games* → the app → *Product management* →
+`packaging\msix\identity.json` holds the Store identity of *Ori's Manga
+Translator* (Store ID `9N5NH7LD0DCW`, publisher *Orian Apps*). For a test
+build of your own, the values come from Partner Center (*Apps and games* → the app → *Product management* →
 *Product identity*), exactly, case and spaces included:
 
 | identity.json | Partner Center |
@@ -64,7 +64,7 @@ It then appears in Start as *Manga Translator* and runs from that folder.
 Remove it with:
 
 ```powershell
-Get-AppxPackage MangaTranslator.Test | Remove-AppxPackage
+Get-AppxPackage OrianApps.OrisMangaTranslator | Remove-AppxPackage
 ```
 
 **Without Developer Mode**, the `.msix` itself must be signed to install. `-TestSign` signs it with a self-signed
@@ -125,6 +125,9 @@ Certification Kit has not been run.
 
 ## Not done yet
 
-- Store identity: `identity.json` still holds the test values.
+- Partner Center: Pricing and Properties are filled in (Books + reference /
+  Reference, secondary Utilities + tools; privacy policy URL; generative AI
+  declared; 8 GB memory minimum). Age ratings, Packages and Store listings are
+  not done.
 - No Arm64 package.
 - No GitHub Actions job for the MSIX; it is built locally.
