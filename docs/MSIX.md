@@ -99,12 +99,13 @@ delete the certificate from *Manage computer certificates* → *Trusted People*.
    Store runs the same checks.
 3. In Partner Center, under *Packages*, upload the `.msix`.
 4. **Restricted capability:** the package declares `runFullTrust`, which every
-   packaged desktop app needs. Partner Center may ask why (it did not for the
-   first submission); a suitable answer:
-   *"Manga Translator is a desktop (Win32) app packaged with the Desktop
-   Bridge. It needs full trust to read the comic and book files the user
-   chooses, write translated files where the user saves them, and start the
-   bundled translation engine (llama.cpp server) on this computer."*
+   packaged desktop app needs. Partner Center asks why in a *Restricted
+   capabilities* box; the answer given for 1.1.3.0 explained that it is a Win32
+   (Rust + WebView2) app that starts the bundled llama-server.exe on localhost,
+   runs ONNX Runtime with DirectML, reads and writes the files the user picks,
+   keeps models and settings in `%USERPROFILE%\.manga-translator` and API keys
+   in Credential Manager, needs no administrator rights, installs no services
+   or drivers, and collects no personal data (with the privacy policy link).
 5. Store listing: description, screenshots (at least one, 1366 × 768 or
    larger), category (Books & reference or Productivity), age rating
    questionnaire, and a privacy policy URL: [PRIVACY.md](../PRIVACY.md), at
@@ -126,8 +127,10 @@ Certification Kit has not been run.
 
 ## Not done yet
 
-- Submission 1 (version 1.1.0.0) was sent for certification on 2026-12-21:
-  Books + reference / Reference, rated 3+ / Everyone, English listing with
-  five screenshots of an original sample page.
+- Submission 1 (version 1.1.0.0) was cancelled during certification on
+  2026-12-21: its exe held the Windows user name in error-message paths.
+- Submission 2 (version 1.1.3.0, app 0.1.3, built with the path fix) was sent
+  for certification on 2026-12-21: Books + reference / Reference, rated 3+ /
+  Everyone, English listing with five screenshots of an original sample page.
 - No Arm64 package.
 - No GitHub Actions job for the MSIX; it is built locally.
