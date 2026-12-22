@@ -112,7 +112,9 @@ delete the certificate from *Manage computer certificates* → *Trusted People*.
    <https://github.com/demon12-eng/manga-translator/blob/main/PRIVACY.md>.
 6. **Keywords** (in the Store listing; Store search uses them): manga
    translator, comic translator, manhwa translator, manhua translator, webtoon
-   translator, light novel translator, manga OCR.
+   translator, light novel translator, manga OCR. The form reads the box only
+   when you leave it: click somewhere else on the page before *Save*, then
+   reopen the listing to check that the keywords are still there.
 7. Pricing: free.
 
 ## Tested
@@ -137,8 +139,9 @@ Certification Kit has not been run.
   Everyone, English listing with five screenshots of an original sample page.
   Approved and live on 2026-12-22:
   <https://apps.microsoft.com/detail/9N5NH7LD0DCW>.
-- The live listing has no keywords (the public catalog's `SearchTitles` is
-  empty), so searching "Manga Translator" doesn't find it. Add the keywords
-  above in a listing update.
+- Listing update sent for certification on 2026-12-22, same package: the seven
+  keywords above (the first listing had none) and "Built with PLaMo" in the
+  description. Once it is live, the public catalog's `SearchTitles` lists the
+  keywords.
 - No Arm64 package.
 - No GitHub Actions job for the MSIX; it is built locally.
