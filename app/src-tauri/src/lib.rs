@@ -480,6 +480,7 @@ fn set_project_profile(app: State<App>, profile: Profile) -> Res<()> {
 /// again if a book cannot be read.
 #[tauri::command]
 async fn create_novel(
+    handle: AppHandle,
     app: State<'_, App>,
     inputs: Vec<String>,
     dir: String,
@@ -501,11 +502,9 @@ async fn create_novel(
     }
     let j = job(&app)?;
     let d = dir.clone();
+    let (engine, cancel) = (app.engine.clone(), j.1.clone());
     let (n, warnings) = tauri::async_runtime::spawn_blocking(move || {
-        let mut books = Vec::new();
-        for i in &inputs {
-            books.push(novel::read::read(Path::new(i))?);
-        }
+        let books = read_books(&engine, &profile, &inputs, &handle, &cancel)?;
         let n = Novel::create(&d, &profile, "")?;
         let mut warnings = Vec::new();
         let r = books.into_iter().try_for_each(|mut b| {
@@ -528,18 +527,62 @@ async fn create_novel(
     Ok((set_open_novel(&app, n)?, warnings))
 }
 
+/// Reads novel inputs in order: books as they are, and scanned pages
+/// (pictures, folders, PDFs, CBZ/CBR, picture-only EPUBs) with the text reader.
+fn read_books(
+    engine: &Engine,
+    profile: &Profile,
+    inputs: &[String],
+    handle: &AppHandle,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Vec<novel::read::Book>> {
+    let mut books = Vec::new();
+    let mut scans: Vec<PathBuf> = Vec::new();
+    let read_scans = |scans: &mut Vec<PathBuf>, books: &mut Vec<novel::read::Book>| -> anyhow::Result<()> {
+        if !scans.is_empty() {
+            let b = engine.read_scans(profile, scans, &mut |done, total| {
+                let _ = handle.emit("scan", (done, total));
+            }, cancel)?;
+            books.push(b);
+            scans.clear();
+        }
+        Ok(())
+    };
+    for i in inputs {
+        let p = PathBuf::from(i);
+        if novel::read::is_book(&p) {
+            match novel::read::read(&p) {
+                Ok(b) => {
+                    read_scans(&mut scans, &mut books)?;
+                    books.push(b);
+                }
+                // An EPUB of page pictures is read like scans.
+                Err(_) if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub")) => scans.push(p),
+                Err(e) => return Err(e),
+            }
+        } else if import::is_supported(&p) {
+            scans.push(p);
+        } else {
+            anyhow::bail!("{} is not a book or page this app reads.", p.display());
+        }
+    }
+    read_scans(&mut scans, &mut books)?;
+    Ok(books)
+}
+
 fn novel_open(app: &App) -> Res<Arc<Novel>> {
     app.novel().ok_or_else(|| "No novel is open.".into())
 }
 
 #[tauri::command]
-async fn novel_add(app: State<'_, App>, inputs: Vec<String>) -> Res<(usize, Vec<String>)> {
+async fn novel_add(handle: AppHandle, app: State<'_, App>, inputs: Vec<String>) -> Res<(usize, Vec<String>)> {
     let n = novel_open(&app)?;
-    let _j = job(&app)?;
+    let j = job(&app)?;
+    let (engine, cancel) = (app.engine.clone(), j.1.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let (mut chapters, mut warnings) = (0, Vec::new());
-        for i in &inputs {
-            let mut b = novel::read::read(Path::new(i))?;
+        let profile = n.profile()?;
+        for mut b in read_books(&engine, &profile, &inputs, &handle, &cancel)? {
             warnings.append(&mut b.warnings);
             chapters += n.add(b)?;
         }

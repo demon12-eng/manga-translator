@@ -3,6 +3,7 @@
 //! pictures; every target language keeps its own translations.
 
 pub mod read;
+pub mod scan;
 pub mod write;
 
 use std::{

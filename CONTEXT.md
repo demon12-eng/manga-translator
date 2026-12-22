@@ -15,7 +15,7 @@ this file with every push.
 | Desktop app (`app/`) | Done: home, editor (canvas, regions, mask painting, undo), glossary and characters, settings (profiles, keys, models), export. Portable zip and NSIS installer from `scripts/release.ps1`. |
 | macOS and Linux | Packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
 | Languages | Comics from 15 source languages (manga-ocr for Japanese, PaddleOCR for the rest), 28 targets; several languages per project. |
-| Novels | Book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML, export EPUB/DOCX/TXT/MD/HTML. |
+| Novels | Book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML and scanned pages (`novel/scan.rs`: page layout, columns, paragraph rebuilding; `Engine::read_scans`), export EPUB/DOCX/TXT/MD/HTML. |
 
 ### Verified on the development machine
 
@@ -62,7 +62,13 @@ for llama.cpp).
 
 ### Not verified yet
 
-- The novel path and the language switching in the real
+- Scanned novels were checked on 17 pages of a real Japanese light novel
+  (vertical, with furigana): paragraphs and dialogue come out right, a few
+  characters per page are misread (typical: 坐→生, こ doubled). A 4-page
+  folder was imported and translated with PLaMo 8B in the real app.
+  Horizontal scans and non-Japanese scans are only covered by drawn test
+  pages.
+- The language switching in the real
   desktop app with a real model; real-world EPUB, DOCX and TXT novels;
   PaddleOCR on real comic pages (only lettered sample lines were tried).
 - Vietnamese, Thai, Arabic and Hindi pages cannot be read (no reader in the

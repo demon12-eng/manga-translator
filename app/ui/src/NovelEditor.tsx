@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  FILES,
   langName,
   message,
   NOVEL_FILES,
@@ -70,6 +71,9 @@ export default function NovelEditor({
 
   useEffect(() => {
     let timer: number | undefined;
+    const unScan = listen<[number, number | null]>("scan", ({ payload: [done, total] }) =>
+      setStatus(`Reading page ${Math.min(done + 1, total ?? done + 1)}${total ? ` of ${total}` : ""}…`),
+    );
     const un = listen<NovelEvent>("novel", ({ payload: e }) => {
       if (e.type === "started") setProgress({ done: 0, total: e.total, place: e.place });
       else {
@@ -84,6 +88,7 @@ export default function NovelEditor({
     return () => {
       clearTimeout(timer);
       un.then((f) => f());
+      unScan.then((f) => f());
     };
   }, []);
 
@@ -155,16 +160,25 @@ export default function NovelEditor({
   }
 
   async function addFiles() {
-    const r = await open({ multiple: true, filters: [{ name: "Books", extensions: NOVEL_FILES }] });
+    const r = await open({
+      multiple: true,
+      filters: [{ name: "Books and scanned pages", extensions: [...new Set([...NOVEL_FILES, ...FILES])] }],
+    });
     if (!r) return;
     setStatus("Reading…");
+    setRunning(true);
     try {
       const [n, warnings] = await api.novelAdd(Array.isArray(r) ? r : [r]);
       setStatus(`Added ${n} chapters.${warnings.length ? ` ${warnings.join(" ")}` : ""}`);
       loadChapters();
     } catch (e) {
-      fail(e);
-      setStatus("");
+      if (/cancel/i.test(message(e))) setStatus("Stopped. Pages read so far are kept: add the same pages again to carry on.");
+      else {
+        fail(e);
+        setStatus("");
+      }
+    } finally {
+      setRunning(false);
     }
   }
 

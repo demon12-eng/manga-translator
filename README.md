@@ -78,7 +78,12 @@ editor you can:
 ### Novels and light novels
 
 On the home screen, choose **Novels and light novels**, then drop an EPUB, Word
-(`.docx`), text, Markdown or HTML file. Text files in Japanese, Chinese or
+(`.docx`), text, Markdown or HTML file, or scanned pages: pictures, a folder
+of them, a PDF or a CBZ (**Choose a folder…** picks a folder). Scanned pages are
+read with the comic text reader for the book's language and rebuilt into
+chapters and paragraphs; picture pages stay in the book as pictures. Reading
+takes about 6 seconds a page with a GPU, and pages already read are kept, so a
+stopped import carries on where it left off. Text files in Japanese, Chinese or
 Korean encodings (Shift_JIS, GB18030, Big5, EUC-KR) are recognised. The book is
 split into chapters and paragraphs; **Translate all** sends a few dozen
 paragraphs at a time with the glossary and the paragraphs before them as

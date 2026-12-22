@@ -6,6 +6,7 @@ import icon from "./icon.png";
 import {
   api,
   message,
+  FILES,
   NOVEL_FILES,
   SOURCE_LANGS,
   TARGET_LANGS,
@@ -14,7 +15,6 @@ import {
   type Recent,
 } from "./api";
 
-const FILES = ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar", "epub"];
 type Mode = "comic" | "novel";
 const ext = (p: string) => p.split(".").pop()?.toLowerCase() ?? "";
 
@@ -27,11 +27,14 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [info, setInfo] = useState<{ version: string; pdf: boolean } | null>(null);
   const [mode, setModeState] = useState<Mode | null>(() => (localStorage.getItem("mode") as Mode | null) ?? null);
   const modeRef = useRef(mode);
+  const scanningRef = useRef(false);
+  scanningRef.current = scanning;
   modeRef.current = mode;
   const setMode = (m: Mode) => {
     localStorage.setItem("mode", m);
@@ -75,9 +78,15 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
       }
     });
     const unImport = listen<number>("import", (e) => setBusy(`Importing… ${e.payload} pages so far`));
+    const unScan = listen<[number, number | null]>("scan", (e) => {
+      const [done, total] = e.payload;
+      setScanning(true);
+      setBusy(`Reading page ${Math.min(done + 1, total ?? done + 1)}${total ? ` of ${total}` : ""}…`);
+    });
     return () => {
       unDrop.then((f) => f());
       unImport.then((f) => f());
+      unScan.then((f) => f());
     };
   }, []);
 
@@ -93,10 +102,11 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
         /* not a project: treat it as pages */
       }
     }
-    // Text files can only be novels; pictures and archives only comics.
+    // Text files can only be novels. Pictures and archives are comics,
+    // unless a novel is being made: then they are scanned book pages.
     const exts = paths.map(ext);
     if (exts.every((e) => NOVEL_FILES.includes(e) && e !== "epub")) setMode("novel");
-    else if (exts.some((e) => FILES.includes(e) && e !== "epub")) setMode("comic");
+    else if (modeRef.current !== "novel" && exts.some((e) => FILES.includes(e) && e !== "epub")) setMode("comic");
     else if (!modeRef.current) setMode("comic");
     setInputs(paths);
     setDir(await api.suggestDir(paths[0]));
@@ -106,7 +116,9 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
     const r = await open({
       multiple: true,
       filters:
-        mode === "novel" ? [{ name: "Books", extensions: NOVEL_FILES }] : [{ name: "Manga pages", extensions: FILES }],
+        mode === "novel"
+          ? [{ name: "Books and scanned pages", extensions: [...new Set([...NOVEL_FILES, ...FILES])] }]
+          : [{ name: "Manga pages", extensions: FILES }],
     });
     if (r) choose(Array.isArray(r) ? r : [r]);
   }
@@ -142,14 +154,22 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
         onOpen(await api.createProject(inputs, dir, profile, source || undefined, target || undefined));
       }
     } catch (e) {
-      setError(message(e));
+      const m = message(e);
+      setError(
+        scanningRef.current && /cancel/i.test(m)
+          ? "Stopped. The pages read so far are kept: create the project again to carry on from there."
+          : m,
+      );
     } finally {
       setBusy(null);
+      setScanning(false);
     }
   }
 
   const chosen = profiles.find((p) => p.name === profile);
-  const sources = mode === "novel" ? TARGET_LANGS : SOURCE_LANGS;
+  // Scanned pages need a text reader, which only some languages have.
+  const scanned = mode === "novel" && inputs.some((p) => !NOVEL_FILES.includes(ext(p)));
+  const sources = mode === "novel" && !scanned ? TARGET_LANGS : SOURCE_LANGS;
   const from = source || chosen?.source_lang || "ja";
   const into = target || chosen?.target_lang || "en";
   return (
@@ -187,13 +207,15 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
               <div className={`drop ${over ? "over" : ""}`}>
                 {mode === "novel" ? (
                   <>
-                    <p style={{ marginTop: 0 }}>Drop an EPUB, a Word document, a text, Markdown or HTML file here</p>
+                    <p style={{ marginTop: 0 }}>Drop a book, or scanned pages: pictures, a folder, a PDF or a CBZ</p>
                     <div className="row" style={{ justifyContent: "center" }}>
                       <button onClick={pickFiles}>Choose files…</button>
+                      <button onClick={pickFolder}>Choose a folder…</button>
                     </div>
                     <p className="muted small" style={{ marginBottom: 0 }}>
-                      EPUB, DOCX, TXT, Markdown, HTML. Several files become one book, in the order chosen. Books with
-                      DRM cannot be read.
+                      EPUB, DOCX, TXT, Markdown, HTML; or page pictures (JPG, PNG, WebP, AVIF), PDF, CBZ, CBR, whose
+                      text is read into paragraphs. Several files become one book, in the order chosen. Books with DRM
+                      cannot be read.
                     </p>
                   </>
                 ) : (
@@ -273,12 +295,22 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                     </span>
                   )}
                 </div>
+                {scanned && (
+                  <>
+                    <span />
+                    <span className="muted small">
+                      Scanned pages are read one at a time, which takes a few seconds a page (a long book can take an
+                      hour). Pages already read are kept, so you can stop and carry on later.
+                    </span>
+                  </>
+                )}
                 <span />
                 <div className="row">
                   <button className="primary" onClick={create} disabled={!!busy || !dir || !profile}>
                     Create project
                   </button>
                   {busy && <span className="muted">{busy}</span>}
+                  {busy && scanning && <button onClick={() => api.cancel()}>Stop</button>}
                 </div>
               </div>
             )}

@@ -174,6 +174,64 @@ impl Engine {
             .collect())
     }
 
+    /// Reads scanned book pages (pictures, folders, PDFs, CBZ/CBR) into a
+    /// book with the text reader for the profile's source language. `on` gets
+    /// pages read so far and, where it is known up front, how many there are.
+    /// Pages already read are kept, so a stopped import picks up again fast.
+    pub fn read_scans(
+        &self,
+        p: &Profile,
+        inputs: &[PathBuf],
+        on: &mut dyn FnMut(usize, Option<usize>),
+        cancel: &CancellationToken,
+    ) -> Result<crate::novel::read::Book> {
+        use crate::novel::scan::{picture_name, Assembler, Scanner};
+        ensure!(
+            crate::profile::SOURCE_LANGS.iter().any(|(l, _)| *l == p.source_lang),
+            "Scanned pages in `{}` cannot be read yet. Supported: {}.",
+            p.source_lang,
+            crate::profile::SOURCE_LANGS.iter().map(|(l, _)| *l).collect::<Vec<_>>().join(", ")
+        );
+        let id = p.ocr_model();
+        ensure!(
+            self.store.is_installed(&id),
+            "Reading scanned pages needs the text reader `{id}`. Download it in Settings → Models."
+        );
+        let dir = self.store.dir(&id);
+        let reader = if dir.join("inference.yml").is_file() {
+            stages::Reader::Paddle(PaddleRec::load(&dir, p.ocr.device)?, stages::script(&p.source_lang))
+        } else {
+            stages::Reader::Manga(MangaOcr::load(&dir, p.ocr.device)?)
+        };
+        let scanner = Scanner { reader: &reader, model: id, cache: self.home.join("cache").join("scans") };
+        let spaced = stages::script(&p.source_lang) == mt_backends::vision::paddle::Script::Spaced;
+        let mut asm = Assembler::new(spaced);
+        let total = crate::import::count_pages(inputs);
+        let mut warnings = Vec::new();
+        let mut n = 0;
+        on(0, total);
+        crate::import::each_page(inputs, self.pdfium().as_deref(), cancel, &mut |name, bytes| {
+            n += 1;
+            match scanner.page(bytes) {
+                Ok(t) => asm.push(n, &t, || (picture_name(n, name), bytes.to_vec())),
+                Err(e) => {
+                    let short = name.rsplit(['/', '\\']).next().unwrap_or(name);
+                    warnings.push(format!("{short} was skipped: {e:#}"));
+                }
+            }
+            on(n, total);
+            Ok(())
+        })?;
+        let mut book = asm.finish();
+        ensure!(book.chapters.iter().any(|c| c.blocks.iter().any(|(k, _)| k.is_text())), "No text was found on these pages.");
+        book.title = inputs
+            .first()
+            .and_then(|i| if i.is_dir() { i.file_name() } else { i.file_stem() })
+            .map(|s| s.to_string_lossy().into_owned());
+        book.warnings = warnings;
+        Ok(book)
+    }
+
     pub fn pdfium(&self) -> Option<PathBuf> {
         let name = match std::env::consts::OS {
             "windows" => "pdfium.dll",

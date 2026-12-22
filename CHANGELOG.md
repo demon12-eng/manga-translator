@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 (2026-12-21)
 
+- **Scanned novels**: a book can now be made from page pictures (JPG, PNG,
+  WebP, AVIF), a folder of them, a PDF or a CBZ/CBR, as well as from an EPUB
+  of page pictures. The text is read with the comic reader for the book's
+  language, vertical or horizontal, and put back together into chapters and
+  paragraphs: running headers and page numbers are left out, furigana is
+  skipped, colour and full-page pictures stay in the book as pictures, and a
+  picture page between text starts a new chapter. About 6 seconds a page with
+  a GPU; pages already read are kept, so a stopped import carries on where it
+  left off. **Choose a folder…** is on the novel screen too.
 - **Recent projects**: **Clear list** empties the list (after asking), and the
   × that appears on each entry when you point at it takes that one off. Only
   the list changes: the projects stay in their folders and **Open a project…**

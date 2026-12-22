@@ -138,6 +138,8 @@ export interface NovelSummary {
   error: string | null;
 }
 export type NovelFormat = "epub" | "docx" | "txt" | "md" | "html";
+/** Comic pages, and scanned book pages. */
+export const FILES = ["jpg", "jpeg", "png", "webp", "avif", "pdf", "cbz", "zip", "cbr", "rar", "epub"];
 export const NOVEL_FILES = ["epub", "docx", "txt", "md", "markdown", "html", "htm", "xhtml"];
 export interface Term {
   source: string;

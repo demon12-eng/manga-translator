@@ -49,8 +49,14 @@ pub fn is_supported(p: &Path) -> bool {
     p.is_dir() || IMAGES.contains(&e.as_str()) || ["cbz", "zip", "cbr", "rar", "pdf", "epub"].contains(&e.as_str())
 }
 
+/// Where found pages go: into a comic project, or to a caller that reads them.
+enum Sink<'a> {
+    Project(&'a Project),
+    Each(&'a mut dyn FnMut(&str, &[u8]) -> Result<()>),
+}
+
 struct Importer<'a> {
-    project: &'a Project,
+    sink: Sink<'a>,
     settings: Import,
     report: Report,
     total: u64,
@@ -70,8 +76,50 @@ pub fn import(
     on: &mut dyn FnMut(usize),
 ) -> Result<Report> {
     let settings = project.profile()?.import;
-    let mut i = Importer { project, settings, report: Report::default(), total: 0, cancel, on, width_pt: None };
+    let i = Importer { sink: Sink::Project(project), settings, report: Report::default(), total: 0, cancel, on, width_pt: None };
+    i.run(inputs, pdfium)
+}
+
+/// Like [`import`], but hands each page's file name and bytes to `each`, in
+/// order, instead of adding it to a project. Pages are not prepared.
+pub fn each_page(
+    inputs: &[PathBuf],
+    pdfium: Option<&Path>,
+    cancel: &CancellationToken,
+    each: &mut dyn FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<Report> {
+    let mut on = |_| {};
+    let i = Importer {
+        sink: Sink::Each(each),
+        settings: Import::default(),
+        report: Report::default(),
+        total: 0,
+        cancel,
+        on: &mut on,
+        width_pt: None,
+    };
+    i.run(inputs, pdfium)
+}
+
+/// Picture files a folder holds, in natural order, without opening them.
+pub fn count_pages(inputs: &[PathBuf]) -> Option<usize> {
+    let mut n = 0;
     for p in inputs {
+        if p.is_dir() {
+            n += std::fs::read_dir(p).ok()?.filter_map(|e| e.ok()).filter(|e| is_page(&e.file_name().to_string_lossy())).count();
+        } else if is_page(&p.to_string_lossy()) {
+            n += 1;
+        } else {
+            return None;
+        }
+    }
+    Some(n)
+}
+
+impl Importer<'_> {
+    fn run(mut self, inputs: &[PathBuf], pdfium: Option<&Path>) -> Result<Report> {
+        let i = &mut self;
+        for p in inputs {
         ensure!(p.exists(), "{} does not exist", p.display());
         match ext(&p.to_string_lossy()).as_str() {
             _ if p.is_dir() => i.folder(p)?,
@@ -82,12 +130,11 @@ pub fn import(
             e if IMAGES.contains(&e) => i.file(p)?,
             _ => bail!("{} is not a supported file", p.display()),
         }
+        }
+        ensure!(self.report.pages > 0, "No pages were found.");
+        Ok(self.report)
     }
-    ensure!(i.report.pages > 0, "No pages were found.");
-    Ok(i.report)
-}
 
-impl Importer<'_> {
     fn file(&mut self, p: &Path) -> Result<()> {
         ensure!(p.metadata()?.len() <= MAX_FILE, "{} is larger than 200 MB", p.display());
         let b = std::fs::read(p)?;
@@ -248,6 +295,15 @@ impl Importer<'_> {
         self.total += bytes.len() as u64;
         ensure!(self.total <= MAX_TOTAL, "The import is larger than 8 GB.");
         ensure!(self.report.pages < MAX_PAGES, "The import has more than {MAX_PAGES} pages.");
+        let project = match &mut self.sink {
+            Sink::Project(p) => *p,
+            Sink::Each(f) => {
+                f(name, bytes)?;
+                self.report.pages += 1;
+                (self.on)(self.report.pages);
+                return Ok(());
+            }
+        };
         let (img, turned) = match util::decode(bytes) {
             Ok(i) => i,
             Err(e) => {
@@ -257,9 +313,9 @@ impl Importer<'_> {
             }
         };
         let s = &self.settings;
-        let mut seq = self.project.pages()?.last().map_or(0, |p| p.seq) + 1;
+        let mut seq = project.pages()?.last().map_or(0, |p| p.seq) + 1;
         let source = format!("source/{seq:04}.{}", ext(name).replace("jpeg", "jpg"));
-        util::write_atomic(&self.project.dir().join(&source), bytes)?;
+        util::write_atomic(&project.dir().join(&source), bytes)?;
 
         let (w, h) = img.dimensions();
         let mut done = img;
@@ -285,9 +341,9 @@ impl Importer<'_> {
             _ => vec![(0, done.height())],
         };
         if slices.len() == 1 && !changed {
-            let id = self.project.add_page(&source, None, (w, h), &util::sha256(bytes), None)?;
+            let id = project.add_page(&source, None, (w, h), &util::sha256(bytes), None)?;
             if let Some(pt) = self.width_pt {
-                self.project.set_width_pt(id, pt)?;
+                project.set_width_pt(id, pt)?;
             }
             self.report.pages += 1;
         } else {
@@ -295,13 +351,13 @@ impl Importer<'_> {
             for (y0, y1) in slices {
                 let part = imageops::crop_imm(&done, 0, y0, done.width(), y1 - y0).to_image();
                 let rel = format!("prepared/{seq:04}.png");
-                let path = self.project.dir().join(&rel);
+                let path = project.dir().join(&rel);
                 let size = part.dimensions();
                 util::save_png(&path, &DynamicImage::ImageRgb8(part))?;
                 let sha = util::sha256(&std::fs::read(&path)?);
-                let id = self.project.add_page(&source, Some(&rel), size, &sha, strip)?;
+                let id = project.add_page(&source, Some(&rel), size, &sha, strip)?;
                 if let Some(pt) = self.width_pt {
-                    self.project.set_width_pt(id, pt)?;
+                    project.set_width_pt(id, pt)?;
                 }
                 self.report.pages += 1;
                 seq += 1;
