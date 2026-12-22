@@ -62,6 +62,10 @@ for llama.cpp).
 
 ### Not verified yet
 
+- Local release builds (`scripts/release.ps1`) rewrite the user-profile path to
+  `~` in compiler output and stop if a user path is still in an exe; builds
+  from before 0.1.3's rebuild (Steam 0.1.1-0.1.3, Store 0.1.0) contained the
+  Windows user name in error-message paths. GitHub's builds never did.
 - Scanned novels were checked on 17 pages of a real Japanese light novel
   (vertical, with furigana): paragraphs and dialogue come out right, a few
   characters per page are misread (typical: 坐→生, こ doubled). A 4-page

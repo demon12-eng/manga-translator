@@ -12,6 +12,12 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:Path = "$HOME\.cargo\bin;$env:Path" }
 $version = (Get-Content app\src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version
+# Rust writes source file paths into its error messages; on this PC they start
+# with the user's profile folder (cargo's registry, this checkout). Rewrite that
+# prefix to ~ so no user name ends up in the shipped exes. (Changing the flags
+# rebuilds everything once.)
+$profileDir = [Environment]::GetFolderPath('UserProfile')
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$profileDir=~"
 # Cargo's output folder; set CARGO_TARGET_DIR to build beside a running copy.
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 
@@ -48,6 +54,20 @@ npx tauri build --config src-tauri/tauri.release.conf.json
 $failed = $LASTEXITCODE
 Pop-Location
 if ($failed) { throw 'tauri build failed' }
+
+# No personal path may ship: stop if the profile folder or user name is still
+# in a built exe (as ASCII or UTF-16).
+$user = Split-Path $profileDir -Leaf
+foreach ($exe in "$target\release\manga-translator.exe", "$target\release\mtl.exe") {
+    $bytes = [IO.File]::ReadAllBytes($exe)
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+    $wide = [Text.Encoding]::Unicode.GetString($bytes)
+    foreach ($s in $profileDir, "\$user\", "/$user/") {
+        if ($text.IndexOf($s, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $wide.IndexOf($s, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "$exe still contains '$s'."
+        }
+    }
+}
 
 # 4. The portable zip: everything in one folder.
 $out = 'release'
