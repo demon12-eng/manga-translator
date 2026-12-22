@@ -110,7 +110,10 @@ delete the certificate from *Manage computer certificates* → *Trusted People*.
    larger), category (Books & reference or Productivity), age rating
    questionnaire, and a privacy policy URL: [PRIVACY.md](../PRIVACY.md), at
    <https://github.com/demon12-eng/manga-translator/blob/main/PRIVACY.md>.
-6. Pricing: free.
+6. **Keywords** (in the Store listing; Store search uses them): manga
+   translator, comic translator, manhwa translator, manhua translator, webtoon
+   translator, light novel translator, manga OCR.
+7. Pricing: free.
 
 ## Tested
 
@@ -132,5 +135,10 @@ Certification Kit has not been run.
 - Submission 2 (version 1.1.3.0, app 0.1.3, built with the path fix) was sent
   for certification on 2026-12-21: Books + reference / Reference, rated 3+ /
   Everyone, English listing with five screenshots of an original sample page.
+  Approved and live on 2026-12-22:
+  <https://apps.microsoft.com/detail/9N5NH7LD0DCW>.
+- The live listing has no keywords (the public catalog's `SearchTitles` is
+  empty), so searching "Manga Translator" doesn't find it. Add the keywords
+  above in a listing update.
 - No Arm64 package.
 - No GitHub Actions job for the MSIX; it is built locally.
