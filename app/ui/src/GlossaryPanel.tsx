@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, message, type Character, type Term } from "./api";
+import People from "./People";
 
 export default function GlossaryPanel({
   busy,
@@ -30,7 +31,7 @@ export default function GlossaryPanel({
   async function saveAll(t = terms, c = people) {
     try {
       await api.setGlossary(t.filter((x) => x.source.trim() && x.target.trim()));
-      await api.setCharacters(c.filter((x) => x.source_name.trim() && x.target_name.trim()));
+      await api.setCharacters(c.filter((x) => x.source_name.trim()));
       setDirty(false);
       onChanged();
     } catch (e) {
@@ -52,10 +53,6 @@ export default function GlossaryPanel({
 
   const editTerm = (i: number, patch: Partial<Term>) => {
     setTerms(terms.map((t, k) => (k === i ? { ...t, ...patch } : t)));
-    setDirty(true);
-  };
-  const editPerson = (i: number, patch: Partial<Character>) => {
-    setPeople(people.map((t, k) => (k === i ? { ...t, ...patch } : t)));
     setDirty(true);
   };
 
@@ -125,36 +122,17 @@ export default function GlossaryPanel({
         </div>
       )}
 
-      <div className="row" style={{ marginTop: 8 }}>
-        <h3 className="grow">Characters</h3>
-        <button
-          onClick={() => {
-            setPeople([...people, { source_name: "", target_name: "", voice: "" }]);
-            setDirty(true);
-          }}
-        >
-          Add
-        </button>
-      </div>
-      {people.map((c, i) => (
-        <div key={i} className="col" style={{ gap: 4, paddingBottom: 6, borderBottom: "1px solid var(--line)" }}>
-          <div className="row">
-            <input type="text" lang="ja" placeholder="名前" style={{ width: 96 }} value={c.source_name} onChange={(e) => editPerson(i, { source_name: e.target.value })} />
-            <input type="text" placeholder="Name" className="grow" value={c.target_name} onChange={(e) => editPerson(i, { target_name: e.target.value })} />
-            <button
-              className="link danger"
-              onClick={() => {
-                const next = people.filter((_, k) => k !== i);
-                setPeople(next);
-                saveAll(terms, next);
-              }}
-            >
-              ✕
-            </button>
-          </div>
-          <input type="text" placeholder="How they talk, e.g. gruff, formal, says 'ore'" value={c.voice} onChange={(e) => editPerson(i, { voice: e.target.value })} />
-        </div>
-      ))}
+      <People
+        people={people}
+        onEdit={(next) => {
+          setPeople(next);
+          setDirty(true);
+        }}
+        onRemove={(next) => {
+          setPeople(next);
+          saveAll(terms, next);
+        }}
+      />
       {dirty && (
         <div className="row">
           <button className="primary" onClick={() => saveAll()}>

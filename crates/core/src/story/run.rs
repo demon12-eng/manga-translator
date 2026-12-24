@@ -220,7 +220,7 @@ impl Engine {
             let run = b.start_run(&p.for_review())?;
             let result: Result<()> = async {
                 let mut session = Session::open(
-                    &p.for_review(), &self.store, &self.secrets, &self.home, &b.logs(), gate.clone(), &cancel,
+                    &p.for_review(), &self.store, &self.secrets, &self.home, &b.logs(), gate.clone(), &cancel, true,
                 )
                 .await?;
                 let r: Result<()> = async {
@@ -248,7 +248,6 @@ impl Engine {
         Ok(s)
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn draft(
         &self,
         b: &dyn StoryProject,
@@ -275,7 +274,6 @@ impl Engine {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn ask(
         &self,
         b: &dyn StoryProject,

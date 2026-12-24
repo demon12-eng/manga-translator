@@ -26,6 +26,7 @@ import RegionPanel from "./RegionPanel";
 import GlossaryPanel from "./GlossaryPanel";
 import ProfileForm from "./ProfileForm";
 import Reader from "./Reader";
+import StoryPanel, { StoryQuestion, useStory, type CheckOptions } from "./StoryPanel";
 
 type Layer = "original" | "clean" | "output";
 interface Progress {
@@ -34,6 +35,9 @@ interface Progress {
   total: number;
   place: string;
 }
+
+/** The story check is offered once per start of the app, until the user chooses. */
+let offered = false;
 
 export default function Editor({
   project,
@@ -58,14 +62,14 @@ export default function Editor({
   const [brush, setBrush] = useState(18);
   const [showBoxes, setShowBoxes] = useState(true);
   const [showMask, setShowMask] = useState(false);
-  const [side, setSide] = useState<"regions" | "glossary">("regions");
+  const [side, setSide] = useState<"regions" | "glossary" | "story">("regions");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ undo: string | null; redo: string | null }>({ undo: null, redo: null });
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [dialog, setDialog] = useState<"export" | "profile" | "languages" | null>(null);
+  const [dialog, setDialog] = useState<"export" | "profile" | "languages" | "story" | null>(null);
   const [langs, setLangs] = useState<string[]>([]);
   const [reading, setReading] = useState(false);
   const stopAll = useRef(false);
@@ -88,15 +92,25 @@ export default function Editor({
   }, []);
   const loadUndo = useCallback(() => api.undoState().then(setUndo), []);
   const fail = (e: unknown) => setError(message(e));
+  const story = useStory("page", fail);
+  const busy = running || story.checking;
+  // Set at once, unlike state, so two jobs never start together.
+  const job = useRef(false);
+  /** Pages edited while a job ran, lettered when it ends. */
+  const later = useRef(new Set<number>());
+  /** The box to select once its page is shown. */
+  const wanted = useRef<number | null>(null);
 
   useEffect(() => {
     loadPages().catch(fail);
+    story.reload().catch(fail);
     loadUndo().catch(fail);
     api.plan(project.profile).then(setPlan).catch(fail);
     api.languages().then(setLangs).catch(fail);
   }, [project.profile]);
   useEffect(() => {
-    setSelected(null);
+    setSelected(wanted.current);
+    wanted.current = null;
     loadRegions(pageId).catch(fail);
   }, [pageId]);
 
@@ -196,6 +210,7 @@ export default function Editor({
       if (ok) onSettings();
       return false;
     }
+    job.current = true;
     setRunning(true);
     setStatus(`${prefix}Starting…`);
     try {
@@ -216,11 +231,63 @@ export default function Editor({
       setStatus("");
       return false;
     } finally {
+      job.current = false;
       setRunning(false);
       setProgress(null);
       await loadPages().catch(fail);
       if (pageRef.current) loadRegions(pageRef.current.id).catch(fail);
+      story.reload().catch(fail);
+      letter([]);
     }
+  }
+
+  /** Letters pages again after an edit, or once the running job ends. */
+  function letter(ids: number[]) {
+    ids.forEach((id) => later.current.add(id));
+    if (job.current || !later.current.size) return;
+    const pages = [...later.current];
+    later.current.clear();
+    run({ pages });
+  }
+
+  async function translateAll() {
+    if (await run()) await afterTranslation(true);
+  }
+
+  /** Runs the story check, or offers it, if the user's choice says so. */
+  async function afterTranslation(mayAsk: boolean) {
+    try {
+      const [{ story_check }, s] = await Promise.all([api.appSettings(), api.storyState()]);
+      if (s.unavailable || !s.due) return;
+      if (story_check === "always") await checkStory({ auto: true });
+      else if (story_check === "ask" && mayAsk && !offered) {
+        offered = true;
+        setDialog("story");
+      }
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function checkStory(o: CheckOptions) {
+    if (job.current) return;
+    job.current = true;
+    setError(null);
+    setStatus("");
+    try {
+      await story.check(o);
+    } finally {
+      job.current = false;
+      letter([]);
+    }
+  }
+
+  /** Puts suggestions in place like edits: undo works and the pages are lettered again. */
+  async function applySuggestions(items: [number, string][]) {
+    const changed = await api.useSuggestions(items);
+    const [fresh] = await Promise.all([loadPages(), loadUndo(), story.reload()]);
+    if (pageRef.current) await loadRegions(pageRef.current.id);
+    letter(fresh.filter((p) => changed.includes(p.id) && onlyQuick(p)).map((p) => p.id));
   }
 
   /** Saves regions; redoes lettering at once when nothing slow is out of date. Returns the saved regions. */
@@ -241,9 +308,9 @@ export default function Editor({
   async function afterEdit(id: number) {
     await loadUndo();
     const [fresh, saved] = await Promise.all([loadPages(), loadRegions(id)]);
+    story.reload().catch(fail);
     const pg = fresh.find((p) => p.id === id);
-    const quick = pg && pg.status.slice(0, 3).every((s) => s === "ok") && pg.status[4] !== "none";
-    if (quick && !running && pg.status.slice(3).some((s) => s !== "ok")) run({ pages: [id] });
+    if (pg && onlyQuick(pg)) letter([id]);
     return saved;
   }
 
@@ -370,11 +437,14 @@ export default function Editor({
       }
       const ok = await run({}, `${langName(l)} (${i + 1} of ${list.length}): `);
       if (!ok) break;
+      await afterTranslation(false);
     }
     await switchTo(start, true);
   }
 
-  const local = project.profile.local_only || project.profile.translate.backend === "llama-server";
+  const local =
+    project.profile.local_only || (project.profile.translate.backend === "llama-server" && !plan?.review);
+  const goesTo = [...new Set([project.profile.translate.backend === "llama-server" ? null : plan?.translate, plan?.review])];
   return (
     <>
       <div className="topbar">
@@ -386,14 +456,14 @@ export default function Editor({
           className={`badge ${local ? "local" : "remote"}`}
           title={plan?.sends_images ? "Text and page pictures are sent for translation" : undefined}
         >
-          {local ? "Stays on this computer" : `Text goes to ${plan?.translate ?? project.profile.translate.backend}`}
+          {local ? "Stays on this computer" : `Text goes to ${goesTo.filter(Boolean).join(" and ") || project.profile.translate.backend}`}
         </span>
         <button className="link" onClick={() => setDialog("profile")}>
           {project.profile.name}
         </button>
         <select
           value={project.profile.target_lang}
-          disabled={running}
+          disabled={busy}
           title="The language shown and translated into. Each keeps its own translations and lettered pages."
           onChange={(e) => (e.target.value === "" ? setDialog("languages") : switchTo(e.target.value))}
         >
@@ -405,7 +475,7 @@ export default function Editor({
           <option value="">Languages…</option>
         </select>
         <span className="grow" />
-        {running ? (
+        {busy ? (
           <button
             className="danger"
             onClick={() => {
@@ -417,7 +487,7 @@ export default function Editor({
           </button>
         ) : (
           <>
-            <button className="primary" disabled={!pages.length} onClick={() => run()}>
+            <button className="primary" disabled={!pages.length} onClick={translateAll}>
               Translate all
             </button>
             <button
@@ -451,7 +521,7 @@ export default function Editor({
             </select>
           </>
         )}
-        <button disabled={running} onClick={addPages}>
+        <button disabled={busy} onClick={addPages}>
           Add pages
         </button>
         <button
@@ -625,8 +695,15 @@ export default function Editor({
                   <div style={{ width: `${(100 * progress.done) / Math.max(1, progress.total)}%` }} />
                 </div>
               </div>
+            ) : story.checking ? (
+              <span>
+                {story.progress?.text ?? "Starting the story check"}
+                {story.progress?.total && !story.progress.text.startsWith("Downloading")
+                  ? `: ${story.progress.done} of ${story.progress.total} pages`
+                  : ""}
+              </span>
             ) : (
-              <span>{status}</span>
+              <span>{status || story.result}</span>
             )}
           </div>
         </div>
@@ -638,6 +715,14 @@ export default function Editor({
             <button className={side === "glossary" ? "on" : ""} onClick={() => setSide("glossary")}>
               Glossary & names
             </button>
+            <button className={side === "story" ? "on" : ""} onClick={() => setSide("story")}>
+              Story check
+              {story.items.length > 0 && (
+                <span className="count" title={`${story.items.length} to look at`}>
+                  {story.items.length}
+                </span>
+              )}
+            </button>
           </div>
           <div className="side-body">
             {side === "regions" && page && (
@@ -645,7 +730,7 @@ export default function Editor({
                 page={page}
                 regions={regions}
                 selected={selected}
-                busy={running}
+                busy={busy}
                 onSelect={setSelected}
                 onCommit={commit}
                 onRetranslate={async (id) => {
@@ -663,7 +748,30 @@ export default function Editor({
                 }}
               />
             )}
-            {side === "glossary" && <GlossaryPanel busy={running} onError={fail} onChanged={() => loadPages()} />}
+            {side === "glossary" && <GlossaryPanel busy={busy} onError={fail} onChanged={() => loadPages()} />}
+            {side === "story" && (
+              <StoryPanel
+                story={story}
+                busy={running}
+                unit="page"
+                onCheck={checkStory}
+                onShow={(s) => {
+                  if (s.unit === pageId) setSelected(s.line);
+                  else {
+                    wanted.current = s.line;
+                    setPageId(s.unit);
+                    setPicked([]);
+                    anchor.current = s.unit;
+                  }
+                }}
+                onUse={applySuggestions}
+                onNotes={() => {
+                  loadPages().catch(fail);
+                  story.reload().catch(fail);
+                }}
+                onError={fail}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -697,6 +805,20 @@ export default function Editor({
           onClose={() => setDialog(null)}
           onTranslate={translateInto}
           onRemoved={() => api.languages().then(setLangs).catch(fail)}
+        />
+      )}
+      {dialog === "story" && (
+        <StoryQuestion
+          onAnswer={async (choice) => {
+            setDialog(null);
+            if (!choice) return;
+            try {
+              await api.setAppSettings({ ...(await api.appSettings()), story_check: choice });
+              if (choice === "always") await checkStory({});
+            } catch (e) {
+              fail(e);
+            }
+          }}
         />
       )}
       {dialog === "profile" && (
@@ -746,6 +868,11 @@ const REDO: Record<Stage, string> = {
   inpaint: "Cleaning, then lettering",
   typeset: "Lettering",
 };
+
+/** Text is up to date, so an edit needs only cleaning and lettering. */
+function onlyQuick(p: PageInfo): boolean {
+  return p.status.slice(0, 3).every((s) => s === "ok") && p.status[4] !== "none" && p.status.slice(3).some((s) => s !== "ok");
+}
 
 /** Page numbers as short ranges: 1, 2, 3, 5 → "1-3, 5". */
 function ranges(nums: number[]): string {

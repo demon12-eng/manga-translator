@@ -61,6 +61,7 @@ impl Session {
         logs: &Path,
         gate: Arc<NetGate>,
         cancel: &CancellationToken,
+        no_thinking: bool,
     ) -> Result<Self> {
         let t = profile.translate.clone();
         let style = prompt_style(profile, store);
@@ -112,6 +113,7 @@ impl Session {
             model: file,
             context: t.context_tokens,
             use_gpu: t.use_gpu,
+            no_thinking,
             log_file: Some(logs.join("llama-server.log")),
         };
         let server = LlamaServer::start(cfg, &gate, cancel).await?;

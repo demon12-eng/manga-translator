@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, message, size, type ModelView, type Profile } from "./api";
+import { api, downloadPrompt, message, size, type ModelView, type Profile, type StoryChoice } from "./api";
 import ProfileForm from "./ProfileForm";
 
-type Tab = "profiles" | "keys" | "models" | "about";
+type Tab = "profiles" | "story" | "keys" | "models" | "about";
 
 export default function Settings({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<Tab>("profiles");
@@ -17,13 +17,14 @@ export default function Settings({ onBack }: { onBack: () => void }) {
       <div className="page">
         <div className="page-inner">
           <div className="tabs">
-            {(["profiles", "keys", "models", "about"] as Tab[]).map((t) => (
+            {(["profiles", "story", "keys", "models", "about"] as Tab[]).map((t) => (
               <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
-                {{ profiles: "Profiles", keys: "API keys", models: "Models", about: "About" }[t]}
+                {{ profiles: "Profiles", story: "Story check", keys: "API keys", models: "Models", about: "About" }[t]}
               </button>
             ))}
           </div>
           {tab === "profiles" && <Profiles />}
+          {tab === "story" && <StoryCheck />}
           {tab === "keys" && <Keys />}
           {tab === "models" && <Models />}
           {tab === "about" && <About />}
@@ -142,6 +143,51 @@ function Profiles() {
   );
 }
 
+const CHOICES: [StoryChoice, string, string][] = [
+  ["ask", "Ask me", "A question after a finished translation, until you choose."],
+  ["always", "Always check", "Runs by itself after Translate all, for pages that changed."],
+  ["never", "Never", "Only when you press the button in the editor's Story check tab."],
+];
+
+function StoryCheck() {
+  const [choice, setChoice] = useState<StoryChoice | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .appSettings()
+      .then((s) => setChoice(s.story_check))
+      .catch((e) => setError(message(e)));
+  }, []);
+  async function choose(story_check: StoryChoice) {
+    try {
+      await api.setAppSettings({ ...(await api.appSettings()), story_check });
+      setChoice(story_check);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  return (
+    <div className="card">
+      <p className="muted" style={{ margin: 0 }}>
+        The original often leaves out who is meant, and the translation then guesses. The story check lets a second model
+        translate the same text on its own and lists the lines where the two disagree, such as “his” and “her”. You
+        decide about each one. It works for translations into English and needs its own model (6.5 GB, asked before
+        downloading).
+      </p>
+      {CHOICES.map(([v, name, what]) => (
+        <label key={v} className="check">
+          <input type="radio" name="story-check" checked={choice === v} disabled={choice == null} onChange={() => choose(v)} />
+          <span>
+            {name} <span className="muted small">{what}</span>
+          </span>
+        </label>
+      ))}
+      <span className="muted small">Which model it uses is part of each profile.</span>
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+
 const KNOWN_KEYS = ["anthropic", "gemini", "openai"];
 
 function Keys() {
@@ -153,7 +199,7 @@ function Keys() {
 
   async function load() {
     const fromProfiles = (await api.profiles())
-      .map((p) => p.translate.api_key_ref)
+      .flatMap((p) => [p.translate.api_key_ref, p.review.api_key_ref])
       .filter((r): r is string => !!r);
     const all = [...new Set([...KNOWN_KEYS.map((k) => `keychain:manga-translator/${k}`), ...fromProfiles, ...refs])];
     setRefs(all);
@@ -268,7 +314,7 @@ function Models() {
     setNote(null);
     if (what === "download") {
       const ok = await ask(
-        `Download ${m.name}?\n\nSize: ${size(m.size)}\nFrom: ${[...new Set(m.hosts)].join(", ")}\nLicence: ${m.license}\n${m.license_url}${m.note ? `\n\n${m.note}` : ""}\n\nBy downloading, you agree to this licence. Each file is checked against its pinned SHA-256 and inspected before use.`,
+        downloadPrompt(m),
         { title: "Download a model", kind: "info", okLabel: "Download" },
       );
       if (!ok) return;

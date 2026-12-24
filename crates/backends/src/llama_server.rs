@@ -75,6 +75,9 @@ pub struct ServerConfig {
     pub model: PathBuf,
     pub context: u32,
     pub use_gpu: bool,
+    /// Never let the model think before it answers: thinking counts against
+    /// the reply limit, so the answer would be cut off.
+    pub no_thinking: bool,
     pub log_file: Option<PathBuf>,
 }
 
@@ -173,6 +176,9 @@ impl LlamaServer {
         c.args(["--offline", "--no-ui", "--no-slots", "--cache-ram", "512"]);
         if !cfg.use_gpu {
             c.args(["--device", "none"]);
+        }
+        if cfg.no_thinking {
+            c.args(["--reasoning", "off"]);
         }
         // Inherited settings could bind another address or fetch a model.
         for (k, _) in std::env::vars_os() {

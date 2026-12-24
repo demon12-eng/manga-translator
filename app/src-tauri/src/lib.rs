@@ -12,6 +12,7 @@ use mt_core::{
     import,
     novel::{self, Novel},
     runner::{NovelEvent, NovelSummary, Status},
+    story::{Notes, StoryEvent, StoryOptions, StoryProject, StoryState, StorySummary, Suggestion},
     Character, Engine, Event, Profile, ProfileStore, Project, Region, RunOptions, Stage, Term,
 };
 use mt_models::{home_dir, Kind};
@@ -158,6 +159,41 @@ fn forget_recent(app: State<App>, dir: String) -> Res<()> {
 #[tauri::command]
 fn clear_recent(app: State<App>) -> Res<()> {
     forget(&app.engine.home, None).map_err(|e| e.to_string())
+}
+
+/// Choices that hold for the whole app, in `settings.json` beside the recent list.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+struct AppSettings {
+    story_check: StoryChoice,
+}
+
+/// Whether a finished translation is followed by the story check.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum StoryChoice {
+    #[default]
+    Ask,
+    Always,
+    Never,
+}
+
+fn settings_file(home: &Path) -> PathBuf {
+    home.join("settings.json")
+}
+
+fn load_settings(home: &Path) -> AppSettings {
+    std::fs::read_to_string(settings_file(home)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn app_settings(app: State<App>) -> AppSettings {
+    load_settings(&app.engine.home)
+}
+
+#[tauri::command]
+fn set_app_settings(app: State<App>, settings: AppSettings) -> Res<()> {
+    std::fs::write(settings_file(&app.engine.home), serde_json::to_string_pretty(&settings).map_err(err)?).map_err(err)
 }
 
 fn info(p: &Project) -> Res<ProjectInfo> {
@@ -452,6 +488,8 @@ async fn retranslate(app: State<'_, App>, page: i64, region: i64) -> Res<String>
 struct Plan {
     /// "This computer" or the host text is sent to.
     translate: String,
+    /// The host the story check sends text to, if it is not this computer.
+    review: Option<String>,
     sends_images: bool,
     missing: Vec<String>,
 }
@@ -462,6 +500,7 @@ fn plan(app: State<App>, profile: Profile) -> Res<Plan> {
     Ok(Plan {
         sends_images: host.is_some() && profile.translate.include_page_image,
         translate: host.unwrap_or_else(|| "This computer".into()),
+        review: profile.for_review().translate.remote_host().map_err(chain)?,
         missing: app.engine.missing(&profile).map_err(chain)?,
     })
 }
@@ -764,6 +803,75 @@ async fn suggest_terms(app: State<'_, App>) -> Res<Vec<Term>> {
     app.engine.suggest_terms(&p, j.1.clone()).await.map_err(chain)
 }
 
+// -------------------------------------------------------------- story check
+
+/// The open project, for the story check.
+fn story_project(app: &App) -> Res<Arc<dyn StoryProject>> {
+    Ok(app.project()?)
+}
+
+#[tauri::command]
+fn story_state(app: State<App>) -> Res<StoryState> {
+    app.engine.story_state(&*story_project(&app)?).map_err(chain)
+}
+
+#[tauri::command]
+fn set_story_notes(app: State<App>, summary: String, synopsis: String) -> Res<Notes> {
+    let p = story_project(&app)?;
+    p.edit_notes(&summary, &synopsis).map_err(chain)?;
+    p.notes().map_err(chain)
+}
+
+#[derive(Deserialize)]
+struct StoryRequest {
+    #[serde(default)]
+    units: Option<Vec<i64>>,
+    #[serde(default)]
+    again: bool,
+    #[serde(default)]
+    notes_only: bool,
+}
+
+#[tauri::command]
+async fn check_story(handle: AppHandle, app: State<'_, App>, req: StoryRequest) -> Res<StorySummary> {
+    let p = story_project(&app)?;
+    let j = job(&app)?;
+    let on = move |e: StoryEvent| {
+        let _ = handle.emit("story", e);
+    };
+    let opt = StoryOptions { units: req.units, again: req.again, notes_only: req.notes_only, judge: None };
+    app.engine.check_story(&*p, opt, &on, j.1.clone()).await.map_err(chain)
+}
+
+#[tauri::command]
+fn story_suggestions(app: State<App>) -> Res<Vec<Suggestion>> {
+    story_project(&app)?.suggestions().map_err(chain)
+}
+
+/// Puts suggestions in place as edits by the user; returns the pages changed.
+#[tauri::command]
+fn use_suggestions(app: State<App>, items: Vec<(i64, String)>) -> Res<Vec<i64>> {
+    story_project(&app)?.use_suggestions(&items).map_err(chain)
+}
+
+#[tauri::command]
+fn keep_line(app: State<App>, line: i64) -> Res<()> {
+    story_project(&app)?.keep(line).map_err(chain)
+}
+
+/// Text of a .txt file the user picked for the synopsis.
+#[tauri::command]
+fn read_synopsis(path: String) -> Res<String> {
+    let p = Path::new(&path);
+    if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) {
+        return Err("Choose a .txt file.".into());
+    }
+    if p.metadata().map_err(err)?.len() > 200_000 {
+        return Err("That file is too long for a synopsis. A page or two is enough.".into());
+    }
+    Ok(novel::read::decode(&std::fs::read(p).map_err(err)?).trim().to_string())
+}
+
 // ----------------------------------------------------------------- settings
 
 #[tauri::command]
@@ -994,6 +1102,15 @@ pub fn run() {
             characters,
             set_characters,
             suggest_terms,
+            app_settings,
+            set_app_settings,
+            story_state,
+            set_story_notes,
+            check_story,
+            story_suggestions,
+            use_suggestions,
+            keep_line,
+            read_synopsis,
             profiles,
             starter_names,
             save_profile,
@@ -1021,6 +1138,27 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_story_check_asks_until_the_user_decides() {
+        let home = std::env::temp_dir().join(format!("mtl-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(load_settings(&home).story_check, StoryChoice::Ask);
+        std::fs::write(settings_file(&home), r#"{"story_check": "never", "from_later": 1}"#).unwrap();
+        assert_eq!(load_settings(&home).story_check, StoryChoice::Never);
+        std::fs::write(settings_file(&home), "damaged").unwrap();
+        assert_eq!(load_settings(&home), AppSettings::default());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_synopsis_comes_from_a_text_file_only() {
+        let f = std::env::temp_dir().join(format!("mtl-synopsis-{}.txt", std::process::id()));
+        std::fs::write(&f, "\u{feff} 玲子の話。\n").unwrap();
+        assert_eq!(read_synopsis(f.to_string_lossy().into()).unwrap(), "玲子の話。");
+        std::fs::remove_file(&f).unwrap();
+        assert!(read_synopsis("notes.json".into()).is_err());
+    }
 
     #[test]
     fn forget_takes_one_entry_or_clears_the_list() {

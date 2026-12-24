@@ -15,6 +15,7 @@ use mt_core::{
     export::{self, Format},
     import,
     runner::Status,
+    story::{StoryEvent, StoryOptions, StoryProject},
     Engine, Event, Profile, ProfileStore, Project, RunOptions, Stage, Term,
 };
 use mt_models::{home_dir, Kind};
@@ -93,6 +94,23 @@ enum Cmd {
     },
     /// Show which pages are done and what needs a look.
     Status { project: PathBuf },
+    /// Check who is speaking and who is meant with a second model, and print
+    /// the lines worth a look. Nothing is changed.
+    Story {
+        project: PathBuf,
+        /// Only draft the story notes (again) and print them.
+        #[arg(long)]
+        notes: bool,
+        /// Page numbers such as 1-5,8.
+        #[arg(long)]
+        pages: Option<String>,
+        /// Also check pages that have not changed since they were checked.
+        #[arg(long)]
+        again: bool,
+        /// Download missing models without asking.
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// List, add or find glossary terms.
     Glossary {
         project: PathBuf,
@@ -303,6 +321,11 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             print_review(&p)?;
             Ok(ExitCode::SUCCESS)
         }
+        Cmd::Story { project, notes, pages, again, yes } => {
+            let p = Project::open(&project)?;
+            let units = pages.map(|s| page_ids(&p, &s)).transpose()?;
+            story(&engine, &p, StoryOptions { units, again, notes_only: notes, judge: None }, yes, cancel).await
+        }
         Cmd::Glossary { project, cmd } => {
             let p = Project::open(&project)?;
             let mut g = p.glossary()?;
@@ -367,6 +390,65 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+async fn story(
+    engine: &Engine,
+    p: &dyn StoryProject,
+    opt: StoryOptions,
+    yes: bool,
+    cancel: CancellationToken,
+) -> Result<ExitCode> {
+    let missing = engine.missing_for_story(&p.profile()?)?;
+    if !missing.is_empty() {
+        println!("The story check needs files that are not downloaded yet.");
+        download(engine, &missing, yes, &cancel).await?;
+    }
+    let notes_only = opt.notes_only;
+    let on = |e: StoryEvent| match e {
+        StoryEvent::Notes { place } => eprintln!("Reading the story on {place}"),
+        StoryEvent::Started { total, place } => eprintln!("Checking {total} pages on {place}"),
+        StoryEvent::UnitDone { done, total, error, .. } => {
+            eprintln!("{done}/{total}{}", if error.is_some() { " failed" } else { "" })
+        }
+    };
+    let s = engine.check_story(p, opt, &on, cancel).await?;
+    if let Some(e) = &s.notes_error {
+        eprintln!("The story notes could not be drafted: {e}");
+    }
+    if notes_only || s.drafted {
+        println!("Story: {}", p.notes()?.summary);
+        for c in p.people()? {
+            let mark = if c.drafted.is_empty() { "" } else { "  [drafted]" };
+            println!("  {} = {}  {}{mark}", c.source_name, c.target_name, c.details());
+        }
+        println!();
+    }
+    if notes_only {
+        return Ok(if s.cancelled { ExitCode::from(130) } else { ExitCode::SUCCESS });
+    }
+    let v = p.suggestions()?;
+    for x in &v {
+        println!("Page {}, line {}: {}", x.label, x.number, x.source);
+        println!("  now:       {}", x.now);
+        println!("  suggested: {}{}", x.suggested, if x.recommended { "  [recommended]" } else { "" });
+        println!("  why:       {}", x.reason);
+        if !x.speaker.is_empty() || !x.about.is_empty() {
+            println!("  speaker:   {}; about: {}", x.speaker, x.about);
+        }
+    }
+    println!("{} suggestions. {} pages checked in this run.", v.len(), s.checked);
+    if s.missed > 0 {
+        println!("{} lines got no usable answer.", s.missed);
+    }
+    for (page, e) in &s.failed {
+        eprintln!("Page {page}: {e}");
+    }
+    if s.cancelled {
+        println!("Stopped. Run the same command again to continue.");
+        return Ok(ExitCode::from(130));
+    }
+    Ok(if s.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) })
 }
 
 fn default_profile() -> Profile {

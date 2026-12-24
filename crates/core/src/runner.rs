@@ -533,7 +533,7 @@ impl Engine {
     }
 
     async fn open_session(&self, profile: &Profile, project: &Project, gate: &Arc<NetGate>, cancel: &CancellationToken) -> Result<Session> {
-        Session::open(profile, &self.store, &self.secrets, &self.home, &project.dir().join("logs"), gate.clone(), cancel).await
+        Session::open(profile, &self.store, &self.secrets, &self.home, &project.dir().join("logs"), gate.clone(), cancel, false).await
     }
 
     async fn translate(&self, c: &Ctx, gate: &Arc<NetGate>) -> Result<()> {
@@ -716,7 +716,7 @@ impl Engine {
         ensure!(!cancel.is_cancelled(), "Cancelled");
         let gate = Arc::new(NetGate::for_run(p.local_only));
         let logs = novel.dir().join("logs");
-        let mut session = Session::open(&p, &self.store, &self.secrets, &self.home, &logs, gate.clone(), &cancel).await?;
+        let mut session = Session::open(&p, &self.store, &self.secrets, &self.home, &logs, gate.clone(), &cancel, false).await?;
         on(NovelEvent::Started { total, place: session.place.clone() });
         let nonempty = |t: &&Term| !t.target.trim().is_empty();
         let glossary: Vec<Term> = novel.glossary()?.iter().filter(nonempty).cloned().collect();

@@ -655,3 +655,55 @@ textarea.para-tgt.edited {
   opacity: 0;
   pointer-events: none;
 }
+
+/* Story check */
+.count {
+  display: inline-block;
+  min-width: 17px;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+.suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.suggestion:hover {
+  background: var(--panel-2);
+}
+.suggestion.on {
+  border-color: var(--accent);
+  background: #2a2023;
+}
+.versions {
+  display: grid;
+  grid-template-columns: 66px 1fr;
+  gap: 4px 8px;
+  align-items: baseline;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+details.notes {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+details.notes > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+details.notes > summary .small {
+  font-weight: 400;
+  margin-left: 6px;
+}

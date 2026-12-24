@@ -97,6 +97,16 @@ export interface Profile {
   };
   import: { denoise: boolean; descreen: boolean; upscale_below_px: number; slice_long_strips: string };
   style: { honorifics: "keep" | "adapt"; sfx: "leave" | "annotate" | "replace" };
+  /** The second model of the story check. */
+  review: {
+    backend: Profile["translate"]["backend"];
+    model: string;
+    base_url?: string | null;
+    api_key_ref?: string | null;
+    temperature: number;
+    use_gpu: boolean;
+    context_tokens: number;
+  };
 }
 
 export interface ProjectInfo {
@@ -150,9 +160,61 @@ export interface Character {
   source_name: string;
   target_name: string;
   voice: string;
+  gender?: Gender;
+  /** Who they are, in a few words. */
+  about?: string;
+  /** Fields a model filled in: "name", "gender", "about". */
+  drafted?: string[];
+}
+export type Gender = "" | "woman" | "man" | "other" | "unknown";
+/** Whether a finished translation is followed by the story check. */
+export type StoryChoice = "ask" | "always" | "never";
+export interface AppSettings {
+  story_check: StoryChoice;
+}
+export interface StoryState {
+  /** Why the check cannot run for this project, if it cannot. */
+  unavailable: string | null;
+  notes: { summary: string; synopsis: string; summary_drafted: boolean; drafted_at: string };
+  /** Pages with something to check, and those not checked yet or changed since. */
+  total: number;
+  due: number;
+  missing: string[];
+  host: string | null;
+}
+export interface Suggestion {
+  /** The region or paragraph. */
+  line: number;
+  unit: number;
+  /** Page or chapter number. */
+  label: number;
+  number: number;
+  source: string;
+  now: string;
+  suggested: string;
+  reason: string;
+  speaker: string;
+  about: string;
+  recommended: boolean;
+}
+export type StoryEvent =
+  | { type: "notes"; place: string }
+  | { type: "started"; total: number; place: string }
+  | { type: "unit-done"; unit: number; done: number; total: number; error: string | null };
+export interface StorySummary {
+  checked: number;
+  open: number;
+  failed: [number, string][];
+  missed: number;
+  drafted: boolean;
+  notes_error: string | null;
+  cancelled: boolean;
+  egress: Record<string, number>;
 }
 export interface Plan {
   translate: string;
+  /** The host the story check sends text to, if it is not this computer. */
+  review: string | null;
   sends_images: boolean;
   missing: string[];
 }
@@ -300,6 +362,17 @@ export const api = {
   setGlossary: (terms: Term[]) => invoke<void>("set_glossary", { terms }),
   characters: () => invoke<Character[]>("characters"),
   setCharacters: (characters: Character[]) => invoke<void>("set_characters", { characters }),
+  appSettings: () => invoke<AppSettings>("app_settings"),
+  setAppSettings: (settings: AppSettings) => invoke<void>("set_app_settings", { settings }),
+  storyState: () => invoke<StoryState>("story_state"),
+  setStoryNotes: (summary: string, synopsis: string) =>
+    invoke<StoryState["notes"]>("set_story_notes", { summary, synopsis }),
+  checkStory: (req: { units?: number[] | null; again?: boolean; notes_only?: boolean }) =>
+    invoke<StorySummary>("check_story", { req }),
+  storySuggestions: () => invoke<Suggestion[]>("story_suggestions"),
+  useSuggestions: (items: [number, string][]) => invoke<number[]>("use_suggestions", { items }),
+  keepLine: (line: number) => invoke<void>("keep_line", { line }),
+  readSynopsis: (path: string) => invoke<string>("read_synopsis", { path }),
   suggestTerms: () => invoke<Term[]>("suggest_terms"),
   profiles: () => invoke<Profile[]>("profiles"),
   starterNames: () => invoke<string[]>("starter_names"),
@@ -336,6 +409,11 @@ export function pageImage(p: PageInfo): string {
 
 export function size(bytes: number): string {
   return bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1 << 20)))} MB`;
+}
+
+/** What the user agrees to before a model is downloaded. */
+export function downloadPrompt(m: ModelView): string {
+  return `Download ${m.name}?\n\nSize: ${size(m.size)}\nFrom: ${[...new Set(m.hosts)].join(", ")}\nLicence: ${m.license}\n${m.license_url}${m.note ? `\n\n${m.note}` : ""}\n\nBy downloading, you agree to this licence. Each file is checked against its pinned SHA-256 and inspected before use.`;
 }
 
 export function message(e: unknown): string {
