@@ -12,16 +12,25 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use mt_backends::translate::{Character, Term};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::{profile::Profile, project::valid_lang, util};
+use crate::{
+    profile::Profile,
+    project::valid_lang,
+    story::{
+        self,
+        store::{self, story_tables, StoryProject},
+    },
+    util,
+};
 
 pub const FILE: &str = "novel.db";
 
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
     CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE chapter (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, title TEXT NOT NULL);
     CREATE TABLE block (
@@ -32,7 +41,10 @@ const MIGRATIONS: &[&str] = &[r#"
       block_id INTEGER NOT NULL REFERENCES block(id) ON DELETE CASCADE, lang TEXT NOT NULL,
       text TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (block_id, lang));
     CREATE TABLE list (lang TEXT NOT NULL, kind TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (lang, kind));
-"#];
+"#,
+    // 2: the story check.
+    story_tables!(),
+];
 
 /// What a block of a chapter is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +212,7 @@ impl Novel {
         let c = self.db();
         c.execute("DELETE FROM trans WHERE lang = ?", [lang])?;
         c.execute("DELETE FROM list WHERE lang = ?", [lang])?;
-        Ok(())
+        store::forget_language(&c, lang)
     }
 
     /// Adds an imported book's chapters after the existing ones.
@@ -340,6 +352,9 @@ impl Novel {
         let Some(s) = s else { return Ok(Vec::new()) };
         let mut v: Vec<serde_json::Value> = serde_json::from_str(&s)?;
         for x in &mut v {
+            if let Some(o) = x.as_object_mut() {
+                o.remove("drafted");
+            }
             for k in ["target", "target_name"] {
                 if let Some(f) = x.get_mut(k) {
                     *f = "".into();
@@ -366,12 +381,16 @@ impl Novel {
         self.set_list("glossary", terms)
     }
 
+    /// The shown language's characters with what the book's notes say about
+    /// them, then people that have no name in this language yet.
     pub fn characters(&self) -> Result<Vec<Character>> {
-        self.list("characters")
+        let names = self.list("characters")?;
+        store::with_people(&self.db(), names)
     }
 
+    /// Saves the list as the user left it.
     pub fn set_characters(&self, c: &[Character]) -> Result<()> {
-        self.set_list("characters", c)
+        self.save_people(&story::keep_marks(&self.characters()?, c))
     }
 
     pub fn image_path(&self, file: &str) -> Option<PathBuf> {
@@ -380,9 +399,128 @@ impl Novel {
     }
 }
 
+impl StoryProject for Novel {
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.db()
+    }
+
+    fn logs(&self) -> PathBuf {
+        self.dir.join("logs")
+    }
+
+    fn profile(&self) -> Result<Profile> {
+        self.profile()
+    }
+
+    fn is_prose(&self) -> bool {
+        true
+    }
+
+    fn terms(&self) -> Result<Vec<Term>> {
+        self.glossary()
+    }
+
+    fn people(&self) -> Result<Vec<Character>> {
+        self.characters()
+    }
+
+    fn save_people(&self, people: &[Character]) -> Result<()> {
+        // A language's list holds names and voices; the rest is the book's.
+        let had: Vec<Character> = self.list("characters")?;
+        let names: Vec<Character> = people
+            .iter()
+            .filter(|c| {
+                let named = !c.target_name.trim().is_empty() || !c.voice.trim().is_empty();
+                named || had.iter().any(|h| h.source_name == c.source_name)
+            })
+            .map(|c| Character {
+                gender: String::new(),
+                about: String::new(),
+                drafted: if c.is_drafted("name") { vec!["name".into()] } else { Vec::new() },
+                ..c.clone()
+            })
+            .collect();
+        self.set_list("characters", &names)?;
+        store::save_people(&self.db(), people)
+    }
+
+    /// Runs of paragraphs within a chapter. Paragraphs never change, so the
+    /// first one's ID names the run.
+    fn units(&self) -> Result<Vec<story::Unit>> {
+        let p = self.profile()?;
+        let room = if matches!(p.source_lang.split('-').next(), Some("ja" | "zh" | "ko")) { 1200 } else { 3000 };
+        let chapters: HashMap<i64, i64> = self.chapters()?.into_iter().map(|c| (c.id, c.seq)).collect();
+        let mut out: Vec<story::Unit> = Vec::new();
+        let (mut chapter, mut size, mut number) = (0, 0, 0);
+        for b in self.blocks_in(None, &p.target_lang)? {
+            if !b.kind.is_text() || b.source.trim().is_empty() {
+                continue;
+            }
+            let n = b.source.chars().count();
+            let new_chapter = b.chapter_id != chapter;
+            if new_chapter {
+                (chapter, number) = (b.chapter_id, 0);
+            }
+            if new_chapter || size + n > room || out.last().is_some_and(|u| u.lines.len() >= 25) {
+                out.push(story::Unit { id: b.id, label: chapters[&b.chapter_id], lines: Vec::new() });
+                size = 0;
+            }
+            size += n;
+            number += 1;
+            let line = story::Line { id: b.id, source: b.source, current: b.target, edited: b.edited, number };
+            out.last_mut().expect("a unit was just added").lines.push(line);
+        }
+        Ok(out)
+    }
+
+    fn replace(&self, items: &[(i64, String)]) -> Result<Vec<i64>> {
+        let units = self.units()?;
+        let mut changed = Vec::new();
+        for (id, text) in items {
+            let unit = units.iter().find(|u| u.lines.iter().any(|l| l.id == *id)).context("The paragraph no longer exists.")?;
+            self.set_target(*id, text.trim())?;
+            if !changed.contains(&unit.id) {
+                changed.push(unit.id);
+            }
+        }
+        Ok(changed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn books_from_before_the_story_check_open_unchanged() {
+        let d = tempfile::tempdir().unwrap();
+        let c = Connection::open(d.path().join(FILE)).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
+        c.execute_batch(r#"INSERT INTO list VALUES ('en', 'characters', '[{"source_name":"玲子","target_name":"Reiko","voice":"calm"}]')"#)
+            .unwrap();
+        drop(c);
+        let n = Novel::open(d.path()).unwrap();
+        let reiko = Character { source_name: "玲子".into(), target_name: "Reiko".into(), voice: "calm".into(), ..Default::default() };
+        assert_eq!(n.characters().unwrap(), std::slice::from_ref(&reiko));
+        // Gender belongs to the book, the name to the language.
+        n.set_characters(&[Character { gender: "woman".into(), ..reiko }]).unwrap();
+        n.switch_language("es").unwrap();
+        let c = n.characters().unwrap();
+        assert_eq!((c[0].target_name.as_str(), c[0].gender.as_str()), ("", "woman"));
+    }
+
+    #[test]
+    fn a_book_is_checked_in_runs_of_paragraphs_within_a_chapter() {
+        let d = tempfile::tempdir().unwrap();
+        let n = Novel::create(d.path(), &Profile::default(), "").unwrap();
+        let para = |k: usize| (Kind::P, "あ".repeat(k));
+        let chapter = |blocks| read::Chapter { title: String::new(), blocks };
+        let chapters = vec![chapter(vec![para(700), para(700), (Kind::Hr, String::new()), para(10)]), chapter(vec![para(5000)])];
+        n.add(read::Book { title: None, chapters, images: vec![], warnings: vec![] }).unwrap();
+        let shape: Vec<_> = n.units().unwrap().iter().map(|u| (u.label, u.lines.iter().map(|l| l.number).collect::<Vec<_>>())).collect();
+        assert_eq!(shape, [(1, vec![1]), (1, vec![2, 3]), (2, vec![1])]);
+    }
 
     fn book() -> read::Book {
         read::Book {

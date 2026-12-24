@@ -805,9 +805,12 @@ async fn suggest_terms(app: State<'_, App>) -> Res<Vec<Term>> {
 
 // -------------------------------------------------------------- story check
 
-/// The open project, for the story check.
+/// The open comic or novel, for the story check.
 fn story_project(app: &App) -> Res<Arc<dyn StoryProject>> {
-    Ok(app.project()?)
+    Ok(match app.novel() {
+        Some(n) => n,
+        None => app.project()?,
+    })
 }
 
 #[tauri::command]

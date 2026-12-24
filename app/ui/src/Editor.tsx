@@ -26,7 +26,7 @@ import RegionPanel from "./RegionPanel";
 import GlossaryPanel from "./GlossaryPanel";
 import ProfileForm from "./ProfileForm";
 import Reader from "./Reader";
-import StoryPanel, { StoryQuestion, useStory, type CheckOptions } from "./StoryPanel";
+import StoryPanel, { COMIC, StoryQuestion, useStory, type CheckOptions } from "./StoryPanel";
 
 type Layer = "original" | "clean" | "output";
 interface Progress {
@@ -35,9 +35,6 @@ interface Progress {
   total: number;
   place: string;
 }
-
-/** The story check is offered once per start of the app, until the user chooses. */
-let offered = false;
 
 export default function Editor({
   project,
@@ -92,7 +89,7 @@ export default function Editor({
   }, []);
   const loadUndo = useCallback(() => api.undoState().then(setUndo), []);
   const fail = (e: unknown) => setError(message(e));
-  const story = useStory("page", fail);
+  const story = useStory(COMIC, fail);
   const busy = running || story.checking;
   // Set at once, unlike state, so two jobs never start together.
   const job = useRef(false);
@@ -257,13 +254,9 @@ export default function Editor({
   /** Runs the story check, or offers it, if the user's choice says so. */
   async function afterTranslation(mayAsk: boolean) {
     try {
-      const [{ story_check }, s] = await Promise.all([api.appSettings(), api.storyState()]);
-      if (s.unavailable || !s.due) return;
-      if (story_check === "always") await checkStory({ auto: true });
-      else if (story_check === "ask" && mayAsk && !offered) {
-        offered = true;
-        setDialog("story");
-      }
+      const next = await story.next(mayAsk);
+      if (next === "check") await checkStory({ auto: true });
+      else if (next === "ask") setDialog("story");
     } catch (e) {
       fail(e);
     }
@@ -285,8 +278,9 @@ export default function Editor({
   /** Puts suggestions in place like edits: undo works and the pages are lettered again. */
   async function applySuggestions(items: [number, string][]) {
     const changed = await api.useSuggestions(items);
-    const [fresh] = await Promise.all([loadPages(), loadUndo(), story.reload()]);
-    if (pageRef.current) await loadRegions(pageRef.current.id);
+    const [fresh] = await Promise.all([loadPages(), loadUndo(), loadRegions(pageRef.current?.id ?? null)]);
+    // Last, since the panel then moves on to the next line, maybe on another page.
+    await story.reload();
     letter(fresh.filter((p) => changed.includes(p.id) && onlyQuick(p)).map((p) => p.id));
   }
 
@@ -753,7 +747,7 @@ export default function Editor({
               <StoryPanel
                 story={story}
                 busy={running}
-                unit="page"
+                words={COMIC}
                 onCheck={checkStory}
                 onShow={(s) => {
                   if (s.unit === pageId) setSelected(s.line);
@@ -809,15 +803,10 @@ export default function Editor({
       )}
       {dialog === "story" && (
         <StoryQuestion
-          onAnswer={async (choice) => {
+          onError={fail}
+          onClose={(check) => {
             setDialog(null);
-            if (!choice) return;
-            try {
-              await api.setAppSettings({ ...(await api.appSettings()), story_check: choice });
-              if (choice === "always") await checkStory({});
-            } catch (e) {
-              fail(e);
-            }
+            if (check) checkStory({});
           }}
         />
       )}

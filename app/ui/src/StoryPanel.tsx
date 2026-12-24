@@ -28,10 +28,21 @@ export interface CheckOptions {
   auto?: boolean;
 }
 
+/** What a project calls its parts: a comic's pages, or runs of a novel's paragraphs. */
+export interface Words {
+  unit: string;
+  place: string;
+  line: string;
+}
+export const COMIC: Words = { unit: "page", place: "page", line: "line" };
+export const NOVEL: Words = { unit: "part", place: "chapter", line: "paragraph" };
+
 let refused = false;
+/** The check is offered once per start of the app, until the user chooses. */
+let offered = false;
 
 /** The story check of the open project: its suggestions, and running it. */
-export function useStory(unit: string, onError: (e: unknown) => void) {
+export function useStory({ unit, place }: Words, onError: (e: unknown) => void) {
   const [items, setItems] = useState<Suggestion[]>([]);
   const [state, setState] = useState<StoryState | null>(null);
   const [checking, setChecking] = useState(false);
@@ -103,7 +114,7 @@ export function useStory(unit: string, onError: (e: unknown) => void) {
       if (r.notes_error) parts.push(`The story notes could not be drafted (${r.notes_error}).`);
       if (r.missed) parts.push(`${r.missed} line${r.missed === 1 ? "" : "s"} got no usable answer.`);
       if (r.failed.length)
-        parts.push(`${r.failed.length} failed: ${r.failed.slice(0, 3).map(([n, e]) => `${unit} ${n}: ${e}`).join("; ")}`);
+        parts.push(`${r.failed.length} failed: ${r.failed.slice(0, 3).map(([n, e]) => `${place} ${n}: ${e}`).join("; ")}`);
       const hosts = Object.keys(r.egress ?? {}).filter((h) => !/^(127\.|localhost|\[::1\])/.test(h));
       if (hosts.length) parts.push(`Sent text to ${hosts.join(", ")}.`);
       setResult(parts.filter(Boolean).join(" "));
@@ -118,7 +129,17 @@ export function useStory(unit: string, onError: (e: unknown) => void) {
     }
   }
 
-  return { items, state, checking, progress, result, reload, check };
+  /** What a finished translation is followed by, going by the user's choice. */
+  async function next(mayAsk: boolean): Promise<"check" | "ask" | null> {
+    const [{ story_check }, s] = await Promise.all([api.appSettings(), api.storyState()]);
+    if (s.unavailable || !s.due) return null;
+    if (story_check === "always") return "check";
+    if (story_check !== "ask" || !mayAsk || offered) return null;
+    offered = true;
+    return "ask";
+  }
+
+  return { items, state, checking, progress, result, reload, check, next };
 }
 
 export type Story = ReturnType<typeof useStory>;
@@ -126,7 +147,7 @@ export type Story = ReturnType<typeof useStory>;
 export default function StoryPanel({
   story,
   busy,
-  unit,
+  words,
   onCheck,
   onShow,
   onUse,
@@ -136,8 +157,7 @@ export default function StoryPanel({
   story: Story;
   /** Another job is running. */
   busy: boolean;
-  /** "page" or "part". */
-  unit: string;
+  words: Words;
   onCheck: (o: CheckOptions) => void;
   onShow: (s: Suggestion) => void;
   onUse: (items: [number, string][]) => Promise<void>;
@@ -145,6 +165,7 @@ export default function StoryPanel({
   onNotes: () => void;
   onError: (e: unknown) => void;
 }) {
+  const { unit } = words;
   const { items, state, checking, progress, result } = story;
   const [current, setCurrent] = useState<number | null>(null);
   const cards = useRef<Record<number, HTMLDivElement | null>>({});
@@ -219,7 +240,7 @@ export default function StoryPanel({
                   Check all again
                 </button>
               )}
-              {!state.total && <span className="muted small">Translate some {unit}s first.</span>}
+              {!state.total && <span className="muted small">Translate something first.</span>}
             </div>
           )}
           {result && !checking && <span className="small">{result}</span>}
@@ -242,7 +263,7 @@ export default function StoryPanel({
         <Card
           key={s.line}
           s={s}
-          unit={unit}
+          words={words}
           on={current === s.line}
           reachable={current === s.line || (i === 0 && !items.some((x) => x.line === current))}
           card={(el) => {
@@ -271,7 +292,7 @@ export default function StoryPanel({
 
 function Card({
   s,
-  unit,
+  words,
   on,
   reachable,
   card,
@@ -282,7 +303,7 @@ function Card({
   onMove,
 }: {
   s: Suggestion;
-  unit: string;
+  words: Words;
   on: boolean;
   /** The one card Tab stops at; the arrows go to the others. */
   reachable: boolean;
@@ -327,14 +348,14 @@ function Card({
       className={`suggestion ${on ? "on" : ""}`}
       tabIndex={reachable ? 0 : -1}
       role="group"
-      aria-label={`${unit} ${s.label}, line ${s.number}`}
+      aria-label={`${words.place} ${s.label}, ${words.line} ${s.number}`}
       onFocus={onFocus}
       onClick={onShow}
       onKeyDown={key}
     >
       <div className="row small muted">
         <span className="grow">
-          {unit[0].toUpperCase() + unit.slice(1)} {s.label} · line {s.number}
+          {words.place[0].toUpperCase() + words.place.slice(1)} {s.label} · {words.line} {s.number}
         </span>
         {s.recommended && <span className="badge local">Recommended</span>}
       </div>
@@ -501,7 +522,15 @@ function Notes({
 }
 
 /** Asked once after a finished translation, while the app-wide choice is still open. */
-export function StoryQuestion({ onAnswer }: { onAnswer: (choice: "always" | "never" | null) => void }) {
+export function StoryQuestion({ onClose, onError }: { onClose: (check: boolean) => void; onError: (e: unknown) => void }) {
+  async function onAnswer(choice: "always" | "never" | null) {
+    try {
+      if (choice) await api.setAppSettings({ ...(await api.appSettings()), story_check: choice });
+    } catch (e) {
+      onError(e);
+    }
+    onClose(choice === "always");
+  }
   const [cost, setCost] = useState("");
   useEffect(() => {
     Promise.all([api.storyState(), api.models()])
@@ -518,7 +547,7 @@ export function StoryQuestion({ onAnswer }: { onAnswer: (choice: "always" | "nev
       <div className="card modal" role="dialog" aria-labelledby="story-question">
         <h2 id="story-question">Check the story too?</h2>
         <p style={{ margin: 0, lineHeight: 1.5 }}>
-          A second model can translate the pages again on its own and point out lines where the two versions disagree about
+          A second model can translate the text again on its own and point out lines where the two versions disagree about
           who is meant, such as “his” where it should be “her”. You decide about each line; nothing is changed by itself.
         </p>
         <span className="muted">{cost}</span>

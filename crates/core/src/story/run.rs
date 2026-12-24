@@ -603,6 +603,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn novels_are_checked_too() {
+        use crate::novel::{read, Kind, Novel};
+        let s = setup(reply);
+        let dir = tempfile::tempdir().unwrap();
+        let n = Novel::create(dir.path(), &s.project.profile().unwrap(), "").unwrap();
+        let blocks = vec![(Kind::P, "婚約者だ".to_string()), (Kind::P, "帰ろう".to_string())];
+        let chapters = vec![read::Chapter { title: "一".into(), blocks }];
+        n.add(read::Book { title: None, chapters, images: vec![], warnings: vec![] }).unwrap();
+        let ids: Vec<i64> = n.units().unwrap()[0].lines.iter().map(|l| l.id).collect();
+        n.save_translations("en", &[(ids[0], "SECRET his fiancee.".into()), (ids[1], "SECRET Let's go.".into())]).unwrap();
+        let sum = s.engine.check_story(&n, StoryOptions::default(), &|_| {}, CancellationToken::new()).await.unwrap();
+        assert_eq!((sum.checked, sum.open, sum.drafted), (1, 1, true));
+        assert!(!json!(*s.seen.lock().unwrap()).to_string().contains("SECRET"));
+        assert_eq!(n.characters().unwrap()[0].gender, "woman");
+        assert_eq!(n.suggestions().unwrap()[0].line, ids[0]);
+        n.use_suggestions(&[(ids[0], "Her fiance.".into())]).unwrap();
+        let b = n.blocks(n.chapters().unwrap()[0].id).unwrap();
+        assert_eq!((b[0].target.as_str(), b[0].edited), ("Her fiance.", true));
+        assert!(n.suggestions().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn notes_alone_can_be_drafted_again() {
         let s = setup(reply);
         let sum = s.check(StoryOptions { notes_only: true, ..Default::default() }).await;

@@ -17,6 +17,7 @@ import {
 } from "./api";
 import GlossaryPanel from "./GlossaryPanel";
 import { LanguagesDialog, ProfileDialog } from "./Editor";
+import StoryPanel, { NOVEL, StoryQuestion, useStory } from "./StoryPanel";
 
 /** Novels and light novels: chapters on the left, paragraphs and their translations in the middle. */
 export default function NovelEditor({
@@ -38,14 +39,19 @@ export default function NovelEditor({
   const [progress, setProgress] = useState<{ done: number; total: number; place: string } | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"export" | "profile" | "languages" | null>(null);
-  const [showGlossary, setShowGlossary] = useState(false);
+  const [dialog, setDialog] = useState<"export" | "profile" | "languages" | "story" | null>(null);
+  const [side, setSide] = useState<"glossary" | "story" | null>(null);
+  /** The paragraph a suggestion is about. */
+  const [marked, setMarked] = useState<number | null>(null);
+  const [review, setReview] = useState<string | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
   const stopAll = useRef(false);
   const chapterRef = useRef(chapterId);
   chapterRef.current = chapterId;
   const fail = (e: unknown) => setError(message(e));
   const profile = project.profile;
+  const story = useStory(NOVEL, fail);
+  const busy = running || story.checking;
 
   const loadChapters = useCallback(async () => {
     const c = await api.novelChapters();
@@ -59,10 +65,14 @@ export default function NovelEditor({
 
   useEffect(() => {
     loadChapters().catch(fail);
+    story.reload().catch(fail);
     api.languages().then(setLangs).catch(fail);
     api
       .plan(profile)
-      .then((p) => setMissing(p.missing.filter((m) => m === profile.translate.model || m.startsWith("llama-server"))))
+      .then((p) => {
+        setMissing(p.missing.filter((m) => m === profile.translate.model || m.startsWith("llama-server")));
+        setReview(p.review);
+      })
       .catch(fail);
   }, [profile]);
   useEffect(() => {
@@ -130,7 +140,24 @@ export default function NovelEditor({
       setProgress(null);
       await loadChapters().catch(fail);
       await loadBlocks(chapterRef.current).catch(fail);
+      story.reload().catch(fail);
     }
+  }
+
+  /** Runs the story check, or offers it, if the user's choice says so. */
+  async function afterTranslation(mayAsk: boolean) {
+    try {
+      const next = await story.next(mayAsk);
+      if (next === "check") await checkStory({ auto: true });
+      else if (next === "ask") setDialog("story");
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function checkStory(o: Parameters<typeof story.check>[0]) {
+    setError(null);
+    setStatus("");
+    await story.check(o);
   }
 
   async function switchTo(lang: string, quiet = false) {
@@ -155,6 +182,7 @@ export default function NovelEditor({
         break;
       }
       if (!(await translate(null, false, `${langName(l)} (${i + 1} of ${list.length}): `))) break;
+      await afterTranslation(false);
     }
     await switchTo(start, true);
   }
@@ -171,6 +199,7 @@ export default function NovelEditor({
       const [n, warnings] = await api.novelAdd(Array.isArray(r) ? r : [r]);
       setStatus(`Added ${n} chapters.${warnings.length ? ` ${warnings.join(" ")}` : ""}`);
       loadChapters();
+      story.reload().catch(fail);
     } catch (e) {
       if (/cancel/i.test(message(e))) setStatus("Stopped. Pages read so far are kept: add the same pages again to carry on.");
       else {
@@ -188,6 +217,7 @@ export default function NovelEditor({
       await api.novelSetTarget(b.id, text);
       setBlocks((bs) => bs.map((x) => (x.id === b.id ? { ...x, target: text, edited: text.trim() !== "" } : x)));
       loadChapters().catch(fail);
+      story.reload().catch(fail);
     } catch (e) {
       fail(e);
     }
@@ -196,7 +226,8 @@ export default function NovelEditor({
   const chapter = chapters.find((c) => c.id === chapterId) ?? null;
   const done = chapters.reduce((a, c) => a + c.done, 0);
   const total = chapters.reduce((a, c) => a + c.texts, 0);
-  const local = profile.local_only || profile.translate.backend === "llama-server";
+  const local = profile.local_only || (profile.translate.backend === "llama-server" && !review);
+  const goesTo = [profile.translate.backend === "llama-server" ? null : profile.translate.backend, review];
   return (
     <>
       <div className="topbar">
@@ -205,14 +236,14 @@ export default function NovelEditor({
         </button>
         <strong title={project.name}>{project.name}</strong>
         <span className={`badge ${local ? "local" : "remote"}`}>
-          {local ? "Stays on this computer" : `Text goes to ${profile.translate.backend}`}
+          {local ? "Stays on this computer" : `Text goes to ${goesTo.filter(Boolean).join(" and ")}`}
         </span>
         <button className="link" onClick={() => setDialog("profile")}>
           {profile.name}
         </button>
         <select
           value={profile.target_lang}
-          disabled={running}
+          disabled={busy}
           title={`Translated from ${langName(profile.source_lang)}. Each language keeps its own translations.`}
           onChange={(e) => (e.target.value === "" ? setDialog("languages") : switchTo(e.target.value))}
         >
@@ -224,7 +255,7 @@ export default function NovelEditor({
           <option value="">Languages…</option>
         </select>
         <span className="grow" />
-        {running ? (
+        {busy ? (
           <button
             className="danger"
             onClick={() => {
@@ -236,7 +267,7 @@ export default function NovelEditor({
           </button>
         ) : (
           <>
-            <button className="primary" disabled={!chapters.length} onClick={() => translate(null, false)}>
+            <button className="primary" disabled={!chapters.length} onClick={async () => (await translate(null, false)) && afterTranslation(true)}>
               Translate all
             </button>
             <select
@@ -258,16 +289,20 @@ export default function NovelEditor({
         </button>
         <button onClick={onSettings}>Settings</button>
       </div>
-      <div className="editor novel" style={{ gridTemplateColumns: showGlossary ? "240px 1fr 360px" : "240px 1fr" }}>
+      <div className="editor novel" style={{ gridTemplateColumns: side ? "240px 1fr 360px" : "240px 1fr" }}>
         <div className="thumbs">
           <div className="row">
-            <button className="grow" disabled={running} onClick={addFiles} title="Add chapters from more files">
+            <button className="grow" disabled={busy} onClick={addFiles} title="Add chapters from more files">
               Add files
             </button>
-            <button className={`grow ${showGlossary ? "on" : ""}`} onClick={() => setShowGlossary((s) => !s)}>
+            <button className={`grow ${side === "glossary" ? "on" : ""}`} onClick={() => setSide((s) => (s === "glossary" ? null : "glossary"))}>
               Glossary
             </button>
           </div>
+          <button className={side === "story" ? "on" : ""} onClick={() => setSide((s) => (s === "story" ? null : "story"))}>
+            Story check
+            {story.items.length > 0 && <span className="count">{story.items.length}</span>}
+          </button>
           <span className="muted small">
             {done} of {total} paragraphs in {langName(profile.target_lang)}
           </span>
@@ -300,22 +335,53 @@ export default function NovelEditor({
           )}
           <div className="paragraphs">
             {blocks.map((b) => (
-              <Para key={`${b.id}-${profile.target_lang}`} b={b} running={running} onSave={(t) => saveTarget(b, t)} />
+              <Para key={`${b.id}-${profile.target_lang}`} b={b} running={running} marked={b.id === marked} onSave={(t) => saveTarget(b, t)} />
             ))}
             {!blocks.length && <span className="muted">No chapter selected.</span>}
           </div>
           <div className="status-line">
-            {error ? <span style={{ color: "var(--fail)" }}>{error}</span> : status}
+            {error ? <span style={{ color: "var(--fail)" }}>{error}</span> : story.checking ? (story.progress?.text ?? "Starting the story check") : status || story.result}
           </div>
         </div>
-        {showGlossary && (
+        {side && (
           <div className="side">
             <div className="side-body">
-              <GlossaryPanel busy={running} canSuggest={false} onError={fail} onChanged={() => {}} />
+              {side === "glossary" ? (
+                <GlossaryPanel busy={busy} canSuggest={false} onError={fail} onChanged={() => story.reload().catch(fail)} />
+              ) : (
+                <StoryPanel
+                  story={story}
+                  busy={running}
+                  words={NOVEL}
+                  onCheck={checkStory}
+                  onShow={(s) => {
+                    setMarked(s.line);
+                    const c = chapters.find((x) => x.seq === s.label);
+                    if (c) setChapterId(c.id);
+                  }}
+                  onUse={async (items) => {
+                    await api.useSuggestions(items);
+                    await Promise.all([loadChapters(), loadBlocks(chapterRef.current)]);
+                    // Last, since the panel then moves on to the next paragraph.
+                    await story.reload();
+                  }}
+                  onNotes={() => story.reload().catch(fail)}
+                  onError={fail}
+                />
+              )}
             </div>
           </div>
         )}
       </div>
+      {dialog === "story" && (
+        <StoryQuestion
+          onError={fail}
+          onClose={(check) => {
+            setDialog(null);
+            if (check) checkStory({});
+          }}
+        />
+      )}
       {dialog === "export" && (
         <NovelExport langs={langs} current={profile.target_lang} onClose={() => setDialog(null)} onDone={setStatus} />
       )}
@@ -344,7 +410,22 @@ export default function NovelEditor({
 }
 
 /** One block: the original beside its translation, which can be edited. */
-function Para({ b, running, onSave }: { b: Block; running: boolean; onSave: (t: string) => void }) {
+function Para({
+  b,
+  running,
+  marked,
+  onSave,
+}: {
+  b: Block;
+  running: boolean;
+  /** Shown because a suggestion is about it. */
+  marked: boolean;
+  onSave: (t: string) => void;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (marked) own.current?.scrollIntoView({ block: "center" });
+  }, [marked]);
   const [text, setText] = useState(b.target);
   useEffect(() => setText(b.target), [b.target]);
   if (b.kind === "hr") return <div className="para-break">* * *</div>;
@@ -355,7 +436,7 @@ function Para({ b, running, onSave }: { b: Block; running: boolean; onSave: (t: 
       </div>
     );
   return (
-    <div className={`para ${b.kind === "h" ? "heading" : ""}`}>
+    <div ref={own} className={`para ${b.kind === "h" ? "heading" : ""} ${marked ? "marked" : ""}`}>
       <div className="para-src">{b.source}</div>
       <textarea
         className={`para-tgt ${b.edited ? "edited" : ""}`}

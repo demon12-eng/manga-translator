@@ -707,3 +707,8 @@ details.notes > summary .small {
   font-weight: 400;
   margin-left: 6px;
 }
+.para.marked {
+  outline: 1px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 4px;
+}

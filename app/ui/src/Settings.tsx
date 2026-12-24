@@ -145,7 +145,7 @@ function Profiles() {
 
 const CHOICES: [StoryChoice, string, string][] = [
   ["ask", "Ask me", "A question after a finished translation, until you choose."],
-  ["always", "Always check", "Runs by itself after Translate all, for pages that changed."],
+  ["always", "Always check", "Runs by itself after Translate all, for what changed."],
   ["never", "Never", "Only when you press the button in the editor's Story check tab."],
 ];
 

@@ -15,6 +15,7 @@ use mt_core::{
     export::{self, Format},
     import,
     runner::Status,
+    novel::Novel,
     story::{StoryEvent, StoryOptions, StoryProject},
     Engine, Event, Profile, ProfileStore, Project, RunOptions, Stage, Term,
 };
@@ -101,7 +102,7 @@ enum Cmd {
         /// Only draft the story notes (again) and print them.
         #[arg(long)]
         notes: bool,
-        /// Page numbers such as 1-5,8.
+        /// Page numbers such as 1-5,8; in a novel, chapter numbers.
         #[arg(long)]
         pages: Option<String>,
         /// Also check pages that have not changed since they were checked.
@@ -322,9 +323,11 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Story { project, notes, pages, again, yes } => {
-            let p = Project::open(&project)?;
-            let units = pages.map(|s| page_ids(&p, &s)).transpose()?;
-            story(&engine, &p, StoryOptions { units, again, notes_only: notes, judge: None }, yes, cancel).await
+            let p: Box<dyn StoryProject> =
+                if Novel::is_novel(&project) { Box::new(Novel::open(&project)?) } else { Box::new(Project::open(&project)?) };
+            let numbers: Vec<(i64, i64)> = p.units()?.iter().map(|u| (u.label, u.id)).collect();
+            let units = pages.map(|s| pick(&numbers, &s)).transpose()?;
+            story(&engine, &*p, StoryOptions { units, again, notes_only: notes, judge: None }, yes, cancel).await
         }
         Cmd::Glossary { project, cmd } => {
             let p = Project::open(&project)?;
@@ -405,9 +408,10 @@ async fn story(
         download(engine, &missing, yes, &cancel).await?;
     }
     let notes_only = opt.notes_only;
+    let (part, place) = if p.is_prose() { ("parts", "Chapter") } else { ("pages", "Page") };
     let on = |e: StoryEvent| match e {
         StoryEvent::Notes { place } => eprintln!("Reading the story on {place}"),
-        StoryEvent::Started { total, place } => eprintln!("Checking {total} pages on {place}"),
+        StoryEvent::Started { total, place } => eprintln!("Checking {total} {part} on {place}"),
         StoryEvent::UnitDone { done, total, error, .. } => {
             eprintln!("{done}/{total}{}", if error.is_some() { " failed" } else { "" })
         }
@@ -429,7 +433,7 @@ async fn story(
     }
     let v = p.suggestions()?;
     for x in &v {
-        println!("Page {}, line {}: {}", x.label, x.number, x.source);
+        println!("{place} {}, line {}: {}", x.label, x.number, x.source);
         println!("  now:       {}", x.now);
         println!("  suggested: {}{}", x.suggested, if x.recommended { "  [recommended]" } else { "" });
         println!("  why:       {}", x.reason);
@@ -437,12 +441,12 @@ async fn story(
             println!("  speaker:   {}; about: {}", x.speaker, x.about);
         }
     }
-    println!("{} suggestions. {} pages checked in this run.", v.len(), s.checked);
+    println!("{} suggestions. {} {part} checked in this run.", v.len(), s.checked);
     if s.missed > 0 {
         println!("{} lines got no usable answer.", s.missed);
     }
-    for (page, e) in &s.failed {
-        eprintln!("Page {page}: {e}");
+    for (n, e) in &s.failed {
+        eprintln!("{place} {n}: {e}");
     }
     if s.cancelled {
         println!("Stopped. Run the same command again to continue.");
@@ -538,16 +542,20 @@ fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool, opts: &e
 }
 
 fn page_ids(p: &Project, spec: &str) -> Result<Vec<i64>> {
+    let ids = pick(&p.pages()?.iter().map(|x| (x.seq, x.id)).collect::<Vec<_>>(), spec)?;
+    ensure!(!ids.is_empty(), "The project has no pages in {spec}.");
+    Ok(ids)
+}
+
+/// IDs whose number is in a list such as "1-5,8".
+fn pick(all: &[(i64, i64)], spec: &str) -> Result<Vec<i64>> {
     let mut want = Vec::new();
     for part in spec.split(',') {
         let (a, b) = part.split_once('-').unwrap_or((part, part));
         let n = |s: &str| s.trim().parse::<i64>().with_context(|| format!("`{part}` is not a page number"));
         want.push(n(a)?..=n(b)?);
     }
-    let ids: Vec<i64> =
-        p.pages()?.iter().filter(|x| want.iter().any(|w| w.contains(&x.seq))).map(|x| x.id).collect();
-    ensure!(!ids.is_empty(), "The project has no pages in {spec}.");
-    Ok(ids)
+    Ok(all.iter().filter(|(n, _)| want.iter().any(|w| w.contains(n))).map(|(_, id)| *id).collect())
 }
 
 fn spinner() -> ProgressBar {
