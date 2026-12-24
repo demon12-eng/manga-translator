@@ -207,6 +207,20 @@ sha256 = "bb44b11bb0f7cd3d1321645b41e911cd3de2e473731227fc6bf37aa18b543f88"
 size_bytes = 18236702880
 
 [[model]]
+id = "gemma-4-12b-it-qat-q4_0"
+name = "Gemma 4 12B"
+stage = "review"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf"
+note = "Only needed for the optional story check."
+min_memory_gb = 8.5
+prompt_style = "json"
+[[model.file]]
+url = "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf"
+sha256 = "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"
+size_bytes = 6975879296
+
+[[model]]
 id = "llama-server-b13550"
 name = "llama.cpp server (b13550)"
 stage = "runtime"

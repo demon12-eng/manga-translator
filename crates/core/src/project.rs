@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     profile::{Profile, SfxPolicy},
+    story::{
+        self,
+        store::{self, story_tables, StoryProject},
+    },
     util::now,
 };
 
@@ -77,6 +81,8 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE lang_list (
       lang TEXT PRIMARY KEY, glossary TEXT NOT NULL DEFAULT '[]', characters TEXT NOT NULL DEFAULT '[]');
     "#,
+    // 5: the story check. `drafted` marks names a model wrote.
+    concat!("ALTER TABLE character ADD COLUMN drafted INTEGER NOT NULL DEFAULT 0;", story_tables!()),
 ];
 
 /// Stages whose results belong to one target language.
@@ -480,6 +486,7 @@ impl Project {
         for table in ["lang_text", "lang_output", "lang_list"] {
             t.execute(&format!("DELETE FROM {table} WHERE lang = ?"), [lang])?;
         }
+        store::forget_language(&t, lang)?;
         t.commit()?;
         let dir = self.output_dir_for(lang);
         if dir.is_dir() {
@@ -496,7 +503,7 @@ impl Project {
         let new = p.target_lang.as_str();
         ensure!(valid_lang(old) && valid_lang(new), "`{new}` is not a language code.");
         let glossary = serde_json::to_string(&self.glossary()?)?;
-        let characters = serde_json::to_string(&self.characters()?)?;
+        let characters = serde_json::to_string(&character_rows(&self.db())?)?;
         // Finished pages first, so a failure leaves the database as it was.
         let (out, kept, back) = (self.dir.join("output"), self.output_dir_for(old), self.output_dir_for(new));
         if kept.exists() {
@@ -572,10 +579,7 @@ impl Project {
             }
             t.execute("DELETE FROM character", [])?;
             for g in &chars {
-                t.execute(
-                    "INSERT OR REPLACE INTO character (source_name, target_name, voice) VALUES (?,?,?)",
-                    params![g.source_name, g.target_name, g.voice],
-                )?;
+                insert_character(&t, g)?;
             }
             for table in ["lang_text", "lang_output", "lang_list"] {
                 t.execute(&format!("DELETE FROM {table} WHERE lang = ?"), [new])?;
@@ -863,27 +867,37 @@ impl Project {
         Ok(())
     }
 
+    /// The open language's characters with what the book's notes say about
+    /// them, then people that have no name in this language yet.
     pub fn characters(&self) -> Result<Vec<Character>> {
         let c = self.db();
-        let mut s = c.prepare_cached("SELECT source_name, target_name, COALESCE(voice, '') FROM character ORDER BY id")?;
-        let v = s
-            .query_map([], |r| Ok(Character { source_name: r.get(0)?, target_name: r.get(1)?, voice: r.get(2)? }))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(v)
+        store::with_people(&c, character_rows(&c)?)
     }
 
+    /// Saves the list as the user left it. Gender and who they are count for
+    /// every language; the name and voice for the open one.
     pub fn set_characters(&self, chars: &[Character]) -> Result<()> {
-        let mut c = self.db();
-        let t = c.transaction()?;
-        t.execute("DELETE FROM character", [])?;
-        for g in chars.iter().filter(|g| !g.source_name.trim().is_empty()) {
-            t.execute(
-                "INSERT OR REPLACE INTO character (source_name, target_name, voice) VALUES (?,?,?)",
-                params![g.source_name.trim(), g.target_name.trim(), g.voice.trim()],
-            )?;
+        self.save_people(&story::keep_marks(&self.characters()?, chars))
+    }
+
+    /// Characters as the translate stage's hash sees them. What a model drafted
+    /// is left out, so drafting notes does not make finished pages stale, and
+    /// so are gender and who they are unless the prompt uses them (`notes`).
+    pub fn hashed_characters(&self, notes: bool) -> Result<Vec<Character>> {
+        let c = self.db();
+        let in_language: Vec<String> = character_rows(&c)?.into_iter().map(|c| c.source_name).collect();
+        let mut v = store::with_people(&c, character_rows(&c)?)?;
+        v.retain(|c| in_language.contains(&c.source_name) && !c.is_drafted("name"));
+        for c in &mut v {
+            if !notes || c.is_drafted("gender") {
+                c.gender.clear();
+            }
+            if !notes || c.is_drafted("about") {
+                c.about.clear();
+            }
+            c.drafted.clear();
         }
-        t.commit()?;
-        Ok(())
+        Ok(v)
     }
 
     // ---------------------------------------------------------------- runs
@@ -922,6 +936,127 @@ impl Project {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(v)
+    }
+}
+
+/// One language's own part of the characters: names, voices, and whether a
+/// model wrote the name.
+fn character_rows(c: &Connection) -> Result<Vec<Character>> {
+    let mut s = c.prepare_cached("SELECT source_name, target_name, COALESCE(voice, ''), drafted FROM character ORDER BY id")?;
+    let v = s
+        .query_map([], |r| {
+            Ok(Character {
+                source_name: r.get(0)?,
+                target_name: r.get(1)?,
+                voice: r.get(2)?,
+                drafted: if r.get(3)? { vec!["name".into()] } else { Vec::new() },
+                ..Default::default()
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(v)
+}
+
+fn insert_character(c: &Connection, g: &Character) -> Result<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO character (source_name, target_name, voice, drafted) VALUES (?,?,?,?)",
+        params![g.source_name.trim(), g.target_name.trim(), g.voice.trim(), g.is_drafted("name")],
+    )?;
+    Ok(())
+}
+
+impl StoryProject for Project {
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.db()
+    }
+
+    fn logs(&self) -> PathBuf {
+        self.dir.join("logs")
+    }
+
+    fn profile(&self) -> Result<Profile> {
+        self.profile()
+    }
+
+    fn is_prose(&self) -> bool {
+        false
+    }
+
+    fn terms(&self) -> Result<Vec<Term>> {
+        self.glossary()
+    }
+
+    fn people(&self) -> Result<Vec<Character>> {
+        self.characters()
+    }
+
+    fn save_people(&self, people: &[Character]) -> Result<()> {
+        let mut c = self.db();
+        let t = c.transaction()?;
+        let had: Vec<String> = character_rows(&t)?.into_iter().map(|c| c.source_name).collect();
+        t.execute("DELETE FROM character", [])?;
+        for g in people.iter().filter(|g| !g.source_name.trim().is_empty()) {
+            // Someone this language has no name for stays out of its list.
+            let named = !g.target_name.trim().is_empty() || !g.voice.trim().is_empty();
+            if named || had.iter().any(|n| n == g.source_name.trim()) {
+                insert_character(&t, g)?;
+            }
+        }
+        store::save_people(&t, people)?;
+        t.commit()?;
+        Ok(())
+    }
+
+    fn units(&self) -> Result<Vec<story::Unit>> {
+        let mut out = Vec::new();
+        for p in self.pages()? {
+            let lines = self
+                .regions(p.id)?
+                .into_iter()
+                .enumerate()
+                .filter(|(_, r)| !r.skip && r.kind != RegionKind::Sfx && !r.source_text.trim().is_empty())
+                .map(|(i, r)| story::Line {
+                    id: r.id,
+                    source: r.source_text,
+                    current: r.target_text,
+                    edited: r.target_edited,
+                    number: i + 1,
+                })
+                .collect();
+            out.push(story::Unit { id: p.id, label: p.seq, lines });
+        }
+        Ok(out)
+    }
+
+    fn replace(&self, items: &[(i64, String)]) -> Result<Vec<i64>> {
+        let mut pages = Vec::new();
+        for p in self.pages()? {
+            let here: Vec<i64> = self.regions(p.id)?.into_iter().map(|r| r.id).collect();
+            let items: Vec<&(i64, String)> = items.iter().filter(|(id, _)| here.contains(id)).collect();
+            if items.is_empty() {
+                continue;
+            }
+            let label = if items.len() == 1 { "Use suggestion" } else { "Use suggestions" };
+            self.edit(p.id, label, |v| {
+                for (id, text) in items {
+                    let r = v.iter_mut().find(|r| r.id == *id).context("The line no longer exists.")?;
+                    r.target_text = text.trim().into();
+                    r.target_edited = true;
+                }
+                Ok(())
+            })?;
+            pages.push(p.id);
+        }
+        ensure!(!pages.is_empty(), "The line no longer exists.");
+        Ok(pages)
+    }
+
+    fn start_run(&self, p: &Profile) -> Result<i64> {
+        self.start_run(p)
+    }
+
+    fn finish_run(&self, run: i64, egress: &serde_json::Value) -> Result<()> {
+        self.finish_run(run, egress)
     }
 }
 
@@ -1058,6 +1193,50 @@ mod tests {
         assert_eq!(p.languages().unwrap(), ["en", "zh"]);
         assert!(p.remove_language("en").is_err());
         assert!(p.switch_language("../x").is_err() && p.profile().unwrap().target_lang == "en");
+    }
+
+    #[test]
+    fn projects_from_before_the_story_check_open_unchanged() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = Connection::open(dir.join("project.db")).unwrap();
+        for m in &MIGRATIONS[..4] {
+            c.execute_batch(m).unwrap();
+        }
+        c.pragma_update(None, "user_version", 4).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO character (source_name, target_name, voice) VALUES ('田中', 'Tanaka', 'gruff'), ('鈴木', 'Suzuki', NULL);
+               INSERT INTO lang_list (lang, characters) VALUES ('es', '[{"source_name":"田中","target_name":"El Tanaka","voice":""}]');"#,
+        )
+        .unwrap();
+        drop(c);
+        let p = Project::open(&dir).unwrap();
+        let who = |s: &str, t: &str, v: &str| Character { source_name: s.into(), target_name: t.into(), voice: v.into(), ..Default::default() };
+        assert_eq!(p.characters().unwrap(), [who("田中", "Tanaka", "gruff"), who("鈴木", "Suzuki", "")]);
+        assert_eq!(p.notes().unwrap(), story::Notes::default());
+        assert!(p.suggestions().unwrap().is_empty());
+        p.switch_language("es").unwrap();
+        assert_eq!(p.characters().unwrap(), [who("田中", "El Tanaka", "")]);
+    }
+
+    #[test]
+    fn gender_and_notes_belong_to_the_book_and_names_to_the_language() {
+        let (_d, p, _) = project();
+        let who = |s: &str, t: &str, g: &str| Character { source_name: s.into(), target_name: t.into(), gender: g.into(), ..Default::default() };
+        p.set_characters(&[who("玲子", "Reiko", "woman")]).unwrap();
+        p.edit_notes("A story.", "").unwrap();
+        p.switch_language("zh").unwrap();
+        assert_eq!(p.characters().unwrap(), [who("玲子", "", "woman")]);
+        // Someone added here is known in English too, without a name there.
+        p.set_characters(&[who("玲子", "玲子", "woman"), who("健", "健", "man")]).unwrap();
+        p.switch_language("en").unwrap();
+        assert_eq!(p.characters().unwrap(), [who("玲子", "Reiko", "woman"), who("健", "", "man")]);
+        assert_eq!(p.hashed_characters(true).unwrap(), [who("玲子", "Reiko", "woman")], "no English page changes by it");
+        assert_eq!(p.notes().unwrap().summary, "A story.");
+        // Removing someone removes them from the book's notes.
+        p.set_characters(&[who("玲子", "Reiko", "")]).unwrap();
+        assert_eq!(p.characters().unwrap(), [who("玲子", "Reiko", "")]);
     }
 
     #[test]

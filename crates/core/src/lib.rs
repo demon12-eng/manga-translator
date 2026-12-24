@@ -9,6 +9,9 @@ pub mod profile;
 pub mod project;
 pub mod runner;
 pub mod stages;
+pub mod story;
+#[cfg(test)]
+mod testing;
 pub mod translation;
 pub mod util;
 

@@ -611,6 +611,7 @@ fn kind(k: Kind) -> &'static str {
         Kind::Ocr => "ocr",
         Kind::Translate => "translate",
         Kind::Inpaint => "inpaint",
+        Kind::Review => "review",
         Kind::Runtime => "runtime",
     }
 }

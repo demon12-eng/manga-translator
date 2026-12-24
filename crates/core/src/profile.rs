@@ -47,6 +47,7 @@ pub struct Profile {
     pub typeset: Typeset,
     pub import: Import,
     pub style: StyleRules,
+    pub review: Review,
 }
 
 impl Default for Profile {
@@ -64,6 +65,7 @@ impl Default for Profile {
             typeset: Typeset::default(),
             import: Import::default(),
             style: StyleRules::default(),
+            review: Review::default(),
         }
     }
 }
@@ -183,6 +185,36 @@ impl Translate {
     }
 }
 
+/// The second model of the optional story check. Whether the check runs at
+/// all is the app's setting, not the profile's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Review {
+    pub backend: TranslateBackend,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key_ref: Option<String>,
+    pub temperature: f32,
+    pub use_gpu: bool,
+    pub context_tokens: u32,
+}
+
+impl Default for Review {
+    fn default() -> Self {
+        Self {
+            backend: TranslateBackend::LlamaServer,
+            model: "gemma-4-12b-it-qat-q4_0".into(),
+            base_url: None,
+            api_key_ref: None,
+            temperature: 0.2,
+            use_gpu: true,
+            context_tokens: 8192,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Inpaint {
@@ -296,6 +328,24 @@ impl Profile {
         }
     }
 
+    /// This profile with the story check's model as its translation model, so
+    /// both are opened, and kept local, by the same code.
+    pub fn for_review(&self) -> Self {
+        let r = self.review.clone();
+        let translate = Translate {
+            backend: r.backend,
+            model: r.model,
+            base_url: r.base_url,
+            api_key_ref: r.api_key_ref,
+            prompt_style: Some(PromptStyle::Json),
+            temperature: r.temperature,
+            use_gpu: r.use_gpu,
+            context_tokens: r.context_tokens,
+            ..Default::default()
+        };
+        Self { translate, ..self.clone() }
+    }
+
     pub fn parse(s: &str) -> Result<Self> {
         let p: Self = toml::from_str(s)?;
         p.validate()?;
@@ -312,7 +362,13 @@ impl Profile {
                 "Local-only mode is on, but translation is set to {h}. Turn local-only off or choose a local backend."
             );
         }
-        if let Some(r) = &self.translate.api_key_ref {
+        if let Some(h) = self.for_review().translate.remote_host().context("Story check")? {
+            ensure!(
+                !self.local_only,
+                "Local-only mode is on, but the story check is set to {h}. Turn local-only off or choose a local model."
+            );
+        }
+        for r in [&self.translate.api_key_ref, &self.review.api_key_ref].into_iter().flatten() {
             // The value itself is not repeated, in case it is a key.
             ensure!(
                 secrets::is_reference(r),
@@ -320,6 +376,7 @@ impl Profile {
             );
         }
         ensure!(!self.translate.model.trim().is_empty(), "Choose a translation model.");
+        ensure!(!self.review.model.trim().is_empty(), "Choose a model for the story check.");
         let t = &self.typeset;
         ensure!(t.min_size_pt >= 3.0 && t.max_size_pt >= t.min_size_pt, "Check the minimum and maximum text size.");
         ensure!((0.05..=0.95).contains(&self.detect.threshold), "The detection threshold must be between 0.05 and 0.95.");
@@ -430,6 +487,27 @@ mod tests {
         assert!(p.validate().is_ok());
         p.translate.base_url = Some("http://192.168.0.9:11434".into());
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn the_story_check_follows_the_same_rules_as_translation() {
+        // A profile from before the check existed.
+        let old = Profile::default().to_toml();
+        let old = &old[..old.find("[review]").unwrap()];
+        let mut p = Profile::parse(old).unwrap();
+        assert_eq!(p, Profile::default());
+        assert_eq!(p.for_review().translate.model, "gemma-4-12b-it-qat-q4_0");
+        p.review.backend = TranslateBackend::OpenaiCompat;
+        assert!(p.validate().is_err(), "an address is needed");
+        p.review.base_url = Some("http://127.0.0.1:1234/v1".into());
+        assert!(p.validate().is_ok());
+        assert_eq!(Profile::parse(&p.to_toml()).unwrap(), p);
+        p.review.base_url = Some("https://example.com/v1".into());
+        assert!(p.validate().unwrap_err().to_string().contains("example.com"));
+        p.local_only = false;
+        assert!(p.validate().is_ok());
+        p.review.api_key_ref = Some("sk-secret-value".into());
+        assert!(!p.validate().unwrap_err().to_string().contains("sk-secret"));
     }
 
     #[test]

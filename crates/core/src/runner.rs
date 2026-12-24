@@ -12,7 +12,7 @@ use mt_backends::{
     netgate::NetGate,
     onnx::{OnnxModel, VisionModel},
     secrets::SecretStore,
-    translate::{Prompts, Term, Translator},
+    translate::{PromptStyle, Prompts, Term, Translator},
     vision::{ocr::MangaOcr, paddle::PaddleRec},
     BackendError,
 };
@@ -106,7 +106,7 @@ pub struct Engine {
     pub secrets: SecretStore,
     typesetter: Mutex<Option<Typesetter>>,
     /// One heavy job at a time, whatever the UI asks for.
-    busy: tokio::sync::Mutex<()>,
+    pub(crate) busy: tokio::sync::Mutex<()>,
 }
 
 struct Ctx {
@@ -278,8 +278,9 @@ impl Engine {
                 let used: Vec<&Term> =
                     book.glossary.iter().filter(|t| regions.iter().any(|r| r.source_text.contains(&t.source))).collect();
                 let t = &p.translate;
+                let style = translation::prompt_style(p, &self.store);
                 json!([
-                    r, used, book.characters, book.prompts.fingerprint(translation::prompt_style(p, &self.store)),
+                    r, used, book.characters(style), book.prompts.fingerprint(style),
                     p.style.honorifics, p.style.sfx == SfxPolicy::Leave,
                     p.source_lang, p.target_lang, t.backend, t.model, t.base_url, t.prompt_style, t.temperature,
                     t.include_page_image, t.context_pages, t.pages_per_request
@@ -308,10 +309,10 @@ impl Engine {
     }
 
     fn extra(&self, project: &Project) -> Result<Extra> {
-        let characters = project.characters()?;
         Ok(Extra {
             glossary: project.glossary()?,
-            characters: serde_json::to_value(characters)?,
+            names: serde_json::to_value(project.hashed_characters(false)?)?,
+            notes: serde_json::to_value(project.hashed_characters(true)?)?,
             prompts: Prompts::load(Some(&self.home.join("prompts"))),
         })
     }
@@ -886,12 +887,23 @@ impl Engine {
 
 struct Extra {
     glossary: Vec<Term>,
-    characters: serde_json::Value,
+    /// Characters without and with what the story notes say about them.
+    names: serde_json::Value,
+    notes: serde_json::Value,
     prompts: Prompts,
+}
+
+impl Extra {
+    /// Only the general prompt mentions gender and who someone is.
+    fn characters(&self, style: PromptStyle) -> &serde_json::Value {
+        if style == PromptStyle::Json { &self.notes } else { &self.names }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use mt_backends::translate::Character;
+
     use super::*;
     use crate::project::{Region, RegionKind};
 
@@ -952,6 +964,55 @@ mod tests {
         assert_eq!(status(&e, &p, &prof), [OK, OK, OK, OK, OLD]);
     }
 
+    /// The hash 0.1.3 stored for this page. If it changes, every page people
+    /// have translated is marked out of date.
+    #[test]
+    fn pages_translated_by_earlier_versions_stay_current() {
+        let (_d, e, p, prof, id) = setup();
+        let tanaka = Character { source_name: "田中".into(), target_name: "Tanaka".into(), voice: "gruff".into(), ..Default::default() };
+        p.set_characters(&[tanaka]).unwrap();
+        let hash = e.input_hash(&p, &prof, &p.page(id).unwrap(), Stage::Translate, &e.extra(&p).unwrap()).unwrap();
+        assert_eq!(hash, "b9e97d8780d3e6a737736fce5147db80f39dd701ebd014b4bbac9dc902b73889");
+        // The general prompt's hash covers its text too, so only the
+        // characters' part of it is compared.
+        assert_eq!(
+            e.extra(&p).unwrap().characters(PromptStyle::Json).to_string(),
+            r#"[{"source_name":"田中","target_name":"Tanaka","voice":"gruff"}]"#
+        );
+    }
+
+    #[test]
+    fn story_notes_mark_pages_stale_only_where_the_prompt_uses_them() {
+        use crate::story::{merge, Draft, Notes, StoryProject};
+        let (_d, e, p, prof, id) = setup();
+        let mut json = prof.clone();
+        json.translate.prompt_style = Some(PromptStyle::Json);
+        let hash = |prof: &Profile| {
+            e.input_hash(&p, prof, &p.page(id).unwrap(), Stage::Translate, &e.extra(&p).unwrap()).unwrap()
+        };
+        let (plamo_before, json_before) = (hash(&prof), hash(&json));
+        // Notes a model drafted, with a new person in them.
+        let who = Character { source_name: "田中".into(), target_name: "Tanaka".into(), gender: "man".into(), about: "a cook".into(), ..Default::default() };
+        let draft = Draft { summary: "S".into(), characters: vec![who.clone()] };
+        let (notes, people) = merge(&Notes::default(), &[], &draft, now());
+        p.save_notes(&notes).unwrap();
+        p.save_people(&people).unwrap();
+        assert_eq!((hash(&prof), hash(&json)), (plamo_before, json_before));
+        assert_eq!(p.characters().unwrap()[0].gender, "man");
+        // Saving the list untouched changes nothing either.
+        p.set_characters(&p.characters().unwrap()).unwrap();
+        assert_eq!(status(&e, &p, &prof), [OK; 5]);
+
+        // A name the user typed goes into every prompt; a gender only into
+        // the general one.
+        p.set_characters(&[Character { source_name: "田中".into(), target_name: "Mr Tanaka".into(), ..Default::default() }]).unwrap();
+        assert_eq!(status(&e, &p, &prof)[2], OLD);
+        let (plamo, general) = (hash(&prof), hash(&json));
+        p.set_characters(&[Character { target_name: "Mr Tanaka".into(), ..who }]).unwrap();
+        assert_eq!(hash(&prof), plamo);
+        assert_ne!(hash(&json), general);
+    }
+
     #[test]
     fn settings_mark_the_right_stages_stale() {
         let (_d, e, p, prof, _) = setup();
@@ -970,53 +1031,23 @@ mod tests {
         assert_eq!(status(&e, &p, &prof)[2], OLD);
     }
 
-    /// A chat server on this computer that "translates" by prefixing, and
-    /// leaves out the first paragraph of the first request.
-    fn fake_server() -> (String, Arc<Mutex<usize>>) {
-        use std::io::{BufRead, BufReader, Read, Write};
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        let count = Arc::new(Mutex::new(0usize));
-        let c = count.clone();
-        std::thread::spawn(move || {
-            for s in l.incoming() {
-                let Ok(mut s) = s else { break };
-                let mut r = BufReader::new(s.try_clone().unwrap());
-                let mut len = 0;
-                loop {
-                    let mut line = String::new();
-                    r.read_line(&mut line).unwrap();
-                    if line.trim().is_empty() {
-                        break;
-                    }
-                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        len = v.trim().parse().unwrap();
-                    }
-                }
-                let mut body = vec![0; len];
-                r.read_exact(&mut body).unwrap();
-                let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                let user = v["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
-                let system = v["messages"][0]["content"].as_str().unwrap_or_default().to_string();
-                assert!(system.contains("novels"), "the prose prompt is used");
-                let list = &user[user.find("Paragraphs to translate:").unwrap()..];
-                let regions: Vec<serde_json::Value> = serde_json::from_str(&list[list.find('[').unwrap()..]).unwrap();
-                let n = {
-                    let mut n = c.lock().unwrap();
-                    *n += 1;
-                    *n
-                };
-                let out: serde_json::Map<String, serde_json::Value> = regions
-                    .iter()
-                    .skip(usize::from(n == 1))
-                    .map(|r| (r["id"].as_str().unwrap().to_string(), format!("EN {}", r["text"].as_str().unwrap().chars().count()).into()))
-                    .collect();
-                let content = serde_json::Value::Object(out).to_string();
-                let reply = json!({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}).to_string();
-                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
-            }
-        });
-        (url, count)
+    /// A chat server that "translates" by prefixing, and leaves out the first
+    /// paragraph of the first request.
+    fn fake_server() -> (String, crate::testing::Seen) {
+        let first = Mutex::new(true);
+        crate::testing::chat_server(move |v| {
+            assert!(crate::testing::system(v).contains("novels"), "the prose prompt is used");
+            let user = crate::testing::user(v);
+            let list = &user[user.find("Paragraphs to translate:").unwrap()..];
+            let regions: Vec<serde_json::Value> = serde_json::from_str(&list[list.find('[').unwrap()..]).unwrap();
+            let skip = std::mem::take(&mut *first.lock().unwrap());
+            let out: serde_json::Map<String, serde_json::Value> = regions
+                .iter()
+                .skip(usize::from(skip))
+                .map(|r| (r["id"].as_str().unwrap().to_string(), format!("EN {}", r["text"].as_str().unwrap().chars().count()).into()))
+                .collect();
+            serde_json::Value::Object(out).to_string()
+        })
     }
 
     #[tokio::test]
@@ -1024,7 +1055,7 @@ mod tests {
         use crate::novel::{read, Kind};
         let d = tempfile::tempdir().unwrap();
         let e = Engine::new(d.path().join("home")).unwrap();
-        let (url, count) = fake_server();
+        let (url, seen) = fake_server();
         let mut prof = Profile::default();
         prof.translate.backend = TranslateBackend::OpenaiCompat;
         prof.translate.base_url = Some(url);
@@ -1044,7 +1075,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((s.done, s.missed, s.cancelled), (3, 0, false));
-        assert_eq!(*count.lock().unwrap(), 2, "one request, and one for the paragraph it left out");
+        assert_eq!(seen.lock().unwrap().len(), 2, "one request, and one for the paragraph it left out");
         let b = n.blocks_in(None, "en").unwrap();
         assert_eq!(b.iter().map(|b| b.target.as_str()).collect::<Vec<_>>(), ["EN 3", "EN 3", "", "EN 3"]);
         assert!(events.lock().unwrap().iter().any(|e| e.contains("Progress")));

@@ -20,12 +20,41 @@ pub struct Term {
     pub note: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Character {
     pub source_name: String,
     pub target_name: String,
     #[serde(default)]
     pub voice: String,
+    // The fields below are left out while empty, so a character without them
+    // is stored and hashed exactly as before they existed.
+    /// "woman", "man", "other", "unknown", or empty if not set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gender: String,
+    /// Who they are, in a few words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// Which of "name", "gender" and "about" a model filled in and the user
+    /// has not touched.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafted: Vec<String>,
+}
+
+impl Character {
+    pub fn is_drafted(&self, field: &str) -> bool {
+        self.drafted.iter().any(|f| f == field)
+    }
+
+    /// Gender, who they are and how they talk, for a prompt.
+    pub fn details(&self) -> String {
+        let gender = match self.gender.trim() {
+            "unknown" => "gender not known",
+            "other" => "neither a woman nor a man",
+            g => g,
+        };
+        let v: Vec<&str> = [gender, self.about.trim(), self.voice.trim()].into_iter().filter(|s| !s.is_empty()).collect();
+        v.join("; ")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -86,6 +115,10 @@ pub struct Prompts {
     pub suggest: String,
     pub novel_system: String,
     pub novel_user: String,
+    /// Story check: drafting the notes, and the second translation.
+    pub story_notes: String,
+    pub story_check_system: String,
+    pub story_check_user: String,
 }
 
 impl Prompts {
@@ -101,6 +134,9 @@ impl Prompts {
             suggest: get("suggest-terms.user.md", include_str!("../../../prompts/suggest-terms.user.md")),
             novel_system: get("novel.system.md", include_str!("../../../prompts/novel.system.md")),
             novel_user: get("novel.user.md", include_str!("../../../prompts/novel.user.md")),
+            story_notes: get("story-notes.user.md", include_str!("../../../prompts/story-notes.user.md")),
+            story_check_system: get("story-check.system.md", include_str!("../../../prompts/story-check.system.md")),
+            story_check_user: get("story-check.user.md", include_str!("../../../prompts/story-check.user.md")),
         }
     }
 
@@ -116,7 +152,7 @@ impl Prompts {
 }
 
 /// Fills `{{name}}` slots in one pass, so inserted text is never re-expanded.
-fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
+pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(tpl.len());
     let mut rest = tpl;
     while let Some(i) = rest.find("{{") {
@@ -168,7 +204,7 @@ pub fn language_name(code: &str) -> &str {
 }
 
 /// The prompt's rule on forms of address, for the source language.
-fn honorifics_rule(source: &str, keep: bool) -> &'static str {
+pub fn honorifics_rule(source: &str, keep: bool) -> &'static str {
     match (source.split('-').next().unwrap_or_default(), keep) {
         ("ja", true) => "Keep Japanese honorifics such as -san, -kun and senpai.",
         ("ja", false) => "Do not keep Japanese honorifics; express the relationship in natural wording.",
@@ -201,7 +237,7 @@ fn still_in_source(source: &str, target: &str, s: &str) -> bool {
 }
 
 /// Cleans one translated line; `None` if it is empty or still in the source language.
-fn accept(req: &TranslateRequest, s: &str) -> Option<String> {
+pub fn accept(req: &TranslateRequest, s: &str) -> Option<String> {
     if req.prose {
         // Book dialogue keeps its quotation marks.
         let s = s.trim();
@@ -218,7 +254,7 @@ fn accept(req: &TranslateRequest, s: &str) -> Option<String> {
 }
 
 /// Finds the JSON object in a reply that may be wrapped in prose or a code fence.
-fn parse_object(reply: &str) -> Result<Map<String, Value>> {
+pub fn parse_object(reply: &str) -> Result<Map<String, Value>> {
     let bad = |e: String| BackendError::BadReply(format!("expected a JSON object: {e}"));
     let body = reply.rfind("</think>").map_or(reply, |i| &reply[i + 8..]);
     match (body.find('{'), body.rfind('}')) {
@@ -236,6 +272,11 @@ pub struct LlmTranslator {
 impl LlmTranslator {
     pub fn new(chat: Box<dyn Chat>, style: PromptStyle, prompts: Prompts) -> Self {
         Self { chat, style, prompts }
+    }
+
+    /// The model itself, for requests that are not translations.
+    pub fn chat(&self) -> &dyn Chat {
+        &*self.chat
     }
 
     fn schema(lines: &[Line]) -> Value {
@@ -280,7 +321,7 @@ impl LlmTranslator {
         let characters = list(
             req.characters
                 .iter()
-                .map(|c| format!("- {} = {}{}", c.source_name, c.target_name, note(&c.voice)))
+                .map(|c| format!("- {} = {}{}", c.source_name, c.target_name, note(&c.details())))
                 .collect(),
         );
         let context = list(req.context.iter().map(|(s, t)| format!("{s} => {t}")).collect());
@@ -440,7 +481,12 @@ fn no_translation(l: &Line) -> BackendError {
 /// Glossary terms and character names that occur in `lines`. Unused ones cost
 /// tokens and can leak into a small model's output.
 fn names_in<'a>(req: &'a TranslateRequest, lines: &[Line]) -> Vec<(&'a str, &'a str)> {
-    let characters = req.characters.iter().map(|c| (c.source_name.trim(), c.target_name.trim()));
+    // A name the app drafted is a guess, too weak for a model that must obey it.
+    let characters = req
+        .characters
+        .iter()
+        .filter(|c| !c.is_drafted("name"))
+        .map(|c| (c.source_name.trim(), c.target_name.trim()));
     req.glossary
         .iter()
         .map(|t| (t.source.trim(), t.target.trim()))
@@ -607,6 +653,44 @@ mod tests {
         assert!(!s[1].system.as_ref().unwrap().contains("glossary"));
         assert_eq!(s[1].messages.len(), 3);
         assert_eq!(s[1].messages[1].text, "Good morning, Tanaka!");
+    }
+
+    #[tokio::test]
+    async fn gender_and_who_they_are_reach_the_general_prompt_when_set() {
+        let who = |gender: &str, about: &str| Character {
+            source_name: "玲子".into(),
+            target_name: "Reiko".into(),
+            voice: "formal".into(),
+            gender: gender.into(),
+            about: about.into(),
+            ..Default::default()
+        };
+        for (c, want) in [
+            (who("", ""), "- 玲子 = Reiko (formal)\n"),
+            (who("woman", "a duke's daughter"), "- 玲子 = Reiko (woman; a duke's daughter; formal)\n"),
+            (who("unknown", ""), "- 玲子 = Reiko (gender not known; formal)\n"),
+        ] {
+            let (t, seen) = tr(PromptStyle::Json, &["{\"1\": \"Hi\"}"]);
+            t.translate(&TranslateRequest { characters: vec![c], ..req(&[(1, "やあ")]) }).await.unwrap();
+            let s = seen.lock().unwrap()[0].system.clone().unwrap();
+            assert!(s.contains(want), "{s}");
+        }
+        // Without the new fields a character is stored as it always was.
+        assert_eq!(
+            serde_json::to_string(&who("", "")).unwrap(),
+            r#"{"source_name":"玲子","target_name":"Reiko","voice":"formal"}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn a_drafted_name_is_not_forced_on_plamo() {
+        let c = Character { source_name: "田中".into(), target_name: "Tanaka".into(), ..Default::default() };
+        let drafted = Character { source_name: "母".into(), target_name: "Mei".into(), drafted: vec!["name".into()], ..Default::default() };
+        let (t, seen) = tr(PromptStyle::Plamo, &["Tanaka, it's Mom."]);
+        let r = TranslateRequest { glossary: vec![], characters: vec![c, drafted], ..req(&[(1, "田中、母さんよ")]) };
+        t.translate(&r).await.unwrap();
+        let s = seen.lock().unwrap()[0].system.clone().unwrap();
+        assert!(s.contains("田中 => Tanaka") && !s.contains("Mei"));
     }
 
     #[test]

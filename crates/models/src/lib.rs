@@ -26,6 +26,8 @@ pub enum Kind {
     Ocr,
     Translate,
     Inpaint,
+    /// The second model of the optional story check.
+    Review,
     /// A program or library: llama-server, pdfium.
     Runtime,
 }
