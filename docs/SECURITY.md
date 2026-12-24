@@ -84,6 +84,15 @@ embedded programs). The `inference.yml` files hold only the character list and
 preprocessing settings, and are read by a small parser that takes nothing else
 from them.
 
+### Gemma 4 12B, story check (2026-12-24)
+
+`gemma-4-12b-it-qat-q4_0` comes from the official `google` organisation on
+Hugging Face, pinned to a commit, with its size and SHA-256 recorded in the
+registry. The file has **not** been downloaded on the development machine, so
+the structure check (step 3 under "Adding a model" in DEVELOPMENT.md) is still
+to be done. The app itself checks the hash and the structure of every download
+before use.
+
 ### What could not be checked
 
 - Windows Defender is turned off on the development machine and Malwarebytes

@@ -66,6 +66,10 @@ editor you can:
 - paint (`B`) or erase (`E`) the lettering mask where the cleaner missed text or took too much;
 - change a bubble's font, size, alignment or colour, or ask for a new translation;
 - keep a glossary and character sheet, with suggestions from the model;
+- check the story: a second model translates the text on its own, and lines
+  where the two versions are about different people ("his" or "her") are
+  listed for you to use, edit or keep. Optional, English translations only,
+  with its own download (6.5 GB); see **Story check** below;
 - undo and redo every edit (`Ctrl+Z`, `Ctrl+Y`);
 - translate the same pages into several languages: the language menu in the top
   bar switches between them, and **Languages…** adds one and translates it
@@ -74,6 +78,26 @@ editor you can:
   one language or several at once, optionally resized and in greyscale for an
   e-reader; all pages, only the translated ones, or pages typed as in a print
   dialog (`2, 4, 6, 10-12`).
+
+### Story check
+
+Japanese often leaves out who acts and who is meant, so a translation has to
+guess. After **Translate all** the app asks once whether to check this; change
+the answer in Settings → **Story check**, or run it any time from the
+**Story check** tab.
+
+- The translation model is closed first; only one model is in memory at a time.
+- On the first run the second model drafts story notes: a summary, and who the
+  characters are. Correct them, or paste a synopsis, for better results. What
+  you write is never replaced.
+- Each page is translated again without showing the model the first version.
+  Only pages that changed are asked about next time.
+- In the list, `↑`/`↓` move, `U` uses the suggestion, `E` edits it, `K` keeps
+  your line. A used suggestion is an ordinary edit (`Ctrl+Z` undoes it in a
+  comic). Lines you typed yourself are never checked.
+
+The list is a hint, not a verdict: some of the lines on it are fine as they are,
+and mistakes the two models share are not found.
 
 ### Novels and light novels
 
@@ -117,7 +141,7 @@ can run the app. The script copies them from the local Visual Studio install
 and refuses any that lack a valid Microsoft signature. Settings, models and
 recent projects are kept in `%USERPROFILE%\.manga-translator` either way (the
 recent list is `recent.json`; **Clear list** on the home screen empties it, and
-the × on an entry removes that one).
+the × on an entry removes that one; app-wide choices are in `settings.json`).
 
 GitHub Actions runs the same script: start **Release** from the Actions tab
 to get both files as downloads, or push a tag such as `v0.1.0` to also get a
@@ -176,6 +200,7 @@ Other commands:
 | `mtl run <project> --from translate` | Redo translation and what follows |
 | `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages |
 | `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
+| `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages |
 | `mtl models list` | Also `download`, `verify`, `delete` |
 | `mtl profiles` | List profiles; `mtl profiles "<name>"` prints one as TOML |
 | `mtl keys set anthropic` | Store an API key in the system keychain |

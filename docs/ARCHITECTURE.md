@@ -37,6 +37,9 @@ language changes, the translations, lettered pages (`output/` becomes
 `output.<lang>/`) and the glossary of the old language are put aside and those
 of the new one brought back. Detection, OCR and cleaning are shared.
 
+Migration 5 adds the tables of the story check (see below) and
+`character.drafted`. `novel.db` gets the same tables in its migration 2.
+
 ## Book projects (novels)
 
 ```text
@@ -77,7 +80,7 @@ What each hash covers:
 | --- | --- |
 | Detect | page image, detect settings, reading order |
 | OCR | regions (id, box, whether in a bubble), model |
-| Translate | regions' source text, kind and skip; glossary terms that occur on the page; characters; the prompt templates the model's prompt style uses; languages; style rules; backend and model settings |
+| Translate | regions' source text, kind and skip; glossary terms that occur on the page; characters (gender and who they are only for the general prompt; never what the story check drafted); the prompt templates the model's prompt style uses; languages; style rules; backend and model settings |
 | Inpaint | page image, boxes of erased regions, the mask, model, dilation |
 | Typeset | inpaint result, regions' boxes, source and translated text and style, typeset settings, SFX policy, target language |
 
@@ -125,14 +128,48 @@ inputs.
   dialogue on a page shares one size. Text that still does not fit is set at
   the minimum size and flagged.
 
+## Story check
+
+Optional, after translation, for comics and novels (`crates/core/src/story.rs`
+and `story/`). It works on any project that implements `StoryProject`: units
+(a page, or up to 1,200 characters of a chapter) of lines with an ID, the
+original and the current translation.
+
+1. The review model (`[review]` in the profile) is started through the same
+   `Session` as the translator, under the same `busy` lock and local-only
+   rules, so the translator's server is already closed. Thinking is turned off
+   for the bundled server, since it would use up the reply limit.
+2. If notes were never drafted, the model reads the whole text in parts and
+   returns a summary and the characters. `merge` fills only empty or earlier
+   drafted fields and marks them as drafted; editing a field removes the mark.
+3. Each unit is translated again from the original text, the unit before and
+   after it, the notes and the glossary. The request is built from IDs and
+   source text only, so the current translation cannot leak into it. Lines left
+   out are asked for once more; a unit without any answer is reported and the
+   run goes on.
+4. `compare` (`story/compare.rs`) looks at both versions and gives a reason or
+   nothing. Each unit is saved as it is done.
+
+| Table | Holds |
+| --- | --- |
+| `person` | Gender and who someone is, for the whole book. Names and voices stay per language |
+| `story_check` | Per unit and language: a hash of what the second version was made from, and that version |
+| `suggestion` | Per line and language: the suggestion, the text and original it was made for, and whether it is open, kept or used |
+
+The notes are in `setting` under `story`. The hash covers the original text
+around the unit, notes, characters, glossary terms, prompts and model, but not
+the current translation: when only that changed, the kept second version is
+compared again without a model. A suggestion is shown only while its line reads
+as it did when it was made and was not typed by the user.
+
 ## Desktop app
 
 - `app/src-tauri/src/lib.rs` holds one `Engine` and the open `Project`, and
   exposes them as commands (`pages`, `regions`, `edit_regions`, `set_mask`,
   `run_pipeline`, `undo`, `export_project`, `download_model` and so on). One
   job runs at a time; **Stop** cancels it.
-- Run progress, import counts and download progress arrive as `run`, `import`
-  and `download` events.
+- Run progress, import counts, download progress and the story check arrive as
+  `run`, `import`, `download` and `story` events.
 - Page pictures are served by the `mtl://` protocol (`http://mtl.localhost/` on
   Windows) from the open project's `source`, `prepared`, `masks`, `clean` and
   `output` folders only, and only files named `NNNN.png|jpg|webp|avif`.
@@ -141,6 +178,6 @@ inputs.
   open comic project or an open book, never both.
 - The front end (`app/ui/src`): `Home`, `Editor` (thumbnails with stage dots,
   `PageCanvas` with page, mask and box layers, `RegionPanel`, `GlossaryPanel`),
-  `Settings` and `ProfileForm`. After an edit the editor re-runs the page at
+  `StoryPanel`, `Settings` and `ProfileForm`. After an edit the editor re-runs the page at
   once if only inpainting or lettering are out of date; anything that needs OCR
   or the translator waits for the user.

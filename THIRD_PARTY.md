@@ -42,5 +42,6 @@ are in its `licenses` and `runtimes` folders).
 | LaMa for manga (ogkalu) | Apache-2.0 |
 | PLaMo 3 Translate 2B / 8B (Preferred Networks) | **PLaMo Community License**: free for personal use; commercial use needs registration with Preferred Networks and yearly revenue under ¥1 billion. Products must say "Built with PLaMo", and a translated book published in full must say PLaMo was used. |
 | Hy-MT2 1.8B / 7B / 30B-A3B (Tencent) | Apache-2.0 |
+| Gemma 4 12B, only for the optional story check (Google) | Apache-2.0 |
 | llama.cpp server b13550 (inside the MSIX package; downloaded by the other editions) | MIT |
 | PDFium build 8218 (bblanchon/pdfium-binaries; inside the MSIX package, downloaded by the other editions) | BSD-3-Clause and others (Chromium) |

@@ -64,8 +64,26 @@ any advisory).
 3. Download it to a scratch folder and run the structure check
    (`mt_models::inspect`) before anything loads it.
 4. Add the entry with `size_bytes`, licence, `min_memory_gb` and, for
-   translation models, `prompt_style`.
+   translation models, `prompt_style`. Models for the story check have
+   `stage = "review"`.
 5. Record the checks in [SECURITY.md](SECURITY.md).
+
+## Tuning the story check
+
+- Prompts: `prompts/story-notes.user.md` (drafting the notes),
+  `prompts/story-check.system.md` and `prompts/story-check.user.md` (the second
+  version). To try changes without building, put a file of the same name in
+  `~/.manga-translator/prompts/`. A changed prompt makes every page due again.
+- The rule that picks lines: `compare` in `crates/core/src/story/compare.rs`, a
+  plain function with tests. The second version of every page is kept, so after
+  changing the rule `mtl story <project>` applies it without asking the model.
+- If a request or its reading changes in code, raise `VERSION` in
+  `crates/core/src/story/run.rs` so that pages are asked about again.
+- A second look at flagged lines by the same model can be added by writing a
+  `Judge` (`crates/core/src/story.rs`) and setting `StoryOptions::judge`. It can
+  recommend a suggestion, which turns on **Use all recommended**, and reword it.
+- To try it without the model, set the profile's `[review]` section to
+  `backend = "openai-compat"` and the address of any local server.
 
 ## Logs
 

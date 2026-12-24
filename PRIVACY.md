@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Manga Translator. Last updated 2026-12-21.*
+*Manga Translator. Last updated 2026-12-24.*
 
 Manga Translator runs on your computer. It has no account, no analytics, no
 advertising and no telemetry, and its makers receive no data from it.
@@ -21,6 +21,9 @@ user folder and in the project folders you choose. Nothing is uploaded.
   translated, and for some profiles the page picture, is sent to that provider
   with your own API key, under that provider's privacy policy. Local profiles
   send nothing anywhere.
+- **The optional story check** runs on your computer unless you give a profile
+  the address of a server for it. Then the original text and your story notes
+  (summary, synopsis, characters) are sent to that server.
 
 ## API keys
 

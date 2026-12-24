@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Story check (optional)**: Japanese often leaves out who is meant, and the
+  translation then guesses ("his" for "her"). A second model can now translate
+  the same text on its own, without seeing the first version; lines where the
+  two are about different people are listed in the new **Story check** tab with
+  the original, both versions and the reason. **Use** (an ordinary edit, with
+  undo and new lettering), **Edit** or **Keep** each one. Nothing is changed by
+  itself. Works for translations into English, for comics and novels.
+- The app asks once, after a translation, whether to always check; the choice
+  is in Settings → **Story check**. The model (Gemma 4 12B, 6.5 GB, Apache-2.0)
+  is downloaded only if you agree, and each profile can name another model or
+  an OpenAI-compatible server instead.
+- **Story notes**: characters can have a gender and a few words on who they
+  are, and a project a summary and a synopsis (pasted or from a .txt file). The
+  second model drafts what is missing and never replaces what you wrote.
+  Pages already translated stay up to date.
+- `mtl story <project>` runs the check from the command line.
+
 ## 0.1.3 (2026-12-21)
 
 - **Scanned novels**: a book can now be made from page pictures (JPG, PNG,
