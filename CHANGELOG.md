@@ -18,6 +18,9 @@
   second model drafts what is missing and never replaces what you wrote.
   Pages already translated stay up to date.
 - `mtl story <project>` runs the check from the command line.
+- **About** (Settings): version, links to the source code, releases, problem
+  reports, privacy policy and licences, and what to expect: speed depends on
+  your computer, and machine translations can be wrong.
 
 ## 0.1.3 (2026-12-21)
 

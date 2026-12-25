@@ -403,27 +403,73 @@ function Models() {
 function About() {
   const [info, setInfo] = useState<{ version: string; home: string; pdf: boolean } | null>(null);
   const [fonts, setFonts] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     api.appInfo().then(setInfo);
     api.fonts().then(setFonts);
   }, []);
+  const link = (page: Parameters<typeof api.openPage>[0], text: string) => (
+    <button className="link" onClick={() => api.openPage(page).catch((e) => setError(message(e)))}>
+      {text}
+    </button>
+  );
   return (
-    <div className="card">
-      <div className="form">
-        <span className="muted">Version</span>
-        <span>{info?.version}</span>
-        <span className="muted">Data folder</span>
-        <code>{info?.home}</code>
-        <span className="muted">PDF import and export</span>
-        <span>{info?.pdf ? "Available" : "Needs PDFium (Models tab)"}</span>
-        <span className="muted">Lettering fonts</span>
-        <span className="small">{fonts.join(", ")}</span>
+    <div className="col" style={{ gap: 16 }}>
+      <div className="card">
+        <h2 style={{ margin: 0 }}>Ori's Manga Translator</h2>
+        <span className="muted">
+          Version {info?.version}. Translates comics and novels on your own computer. Free and open source (Apache 2.0),
+          by Orian Apps. Built with PLaMo.
+        </span>
+        <div className="form">
+          <span className="muted">Source code</span>
+          <span>{link("source", "github.com/demon12-eng/manga-translator")}</span>
+          <span className="muted">More</span>
+          <span className="row wrap" style={{ gap: 16 }}>
+            {link("releases", "Releases")}
+            {link("issues", "Report a problem")}
+            {link("privacy", "Privacy policy")}
+            {link("licences", "Licences")}
+          </span>
+        </div>
+        {error && <span className="error">{error}</span>}
       </div>
-      <p className="muted small" style={{ margin: 0 }}>
-        No telemetry, no update checks. Network access happens only for downloads you confirm and, with a cloud
-        profile, for translation requests to the provider you chose. Extra fonts can be put in the data folder's
-        fonts folder.
-      </p>
+      <div className="card">
+        <h3>Good to know</h3>
+        <ul className="plain-list">
+          <li>
+            <strong>Speed depends on your computer.</strong> The models run on your own graphics card, processor and
+            memory, so the same page can take seconds on one computer and minutes on another. Larger models are slower,
+            and a model that does not fit your graphics memory runs partly or fully on the processor.
+          </li>
+          <li>
+            <strong>Translations are made by a machine and can be wrong.</strong> Names, jokes and who is speaking are
+            the usual mistakes. Read the result through before you share it.
+          </li>
+          <li>
+            <strong>Models have their own licences,</strong> and some do not allow commercial use. The app shows the
+            licence before each download.
+          </li>
+          <li>Translate only works you own or have the right to translate.</li>
+          <li>The app comes as it is, without any warranty.</li>
+        </ul>
+      </div>
+      <div className="card">
+        <h3>This computer</h3>
+        <div className="form">
+          <span className="muted">Data folder</span>
+          <code>{info?.home}</code>
+          <span className="muted">PDF import and export</span>
+          <span>{info?.pdf ? "Available" : "Needs PDFium (Models tab)"}</span>
+          <span className="muted">Lettering fonts</span>
+          <span className="small">{fonts.join(", ")}</span>
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>
+          No telemetry, no update checks. Network access happens only for downloads you confirm and, with a cloud
+          profile, for translation requests to the provider you chose. Extra fonts can be put in the data folder's fonts
+          folder.
+        </p>
+      </div>
     </div>
   );
 }

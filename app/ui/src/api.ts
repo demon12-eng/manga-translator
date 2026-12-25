@@ -309,6 +309,7 @@ export function langName(code: string): string {
 
 export const api = {
   appInfo: () => invoke<{ version: string; home: string; pdf: boolean }>("app_info"),
+  openPage: (page: "source" | "releases" | "issues" | "privacy" | "licences") => invoke<void>("open_page", { page }),
   recent: () => invoke<Recent[]>("recent"),
   forgetRecent: (dir: string) => invoke<void>("forget_recent", { dir }),
   clearRecent: () => invoke<void>("clear_recent"),

@@ -986,6 +986,34 @@ fn app_info(app: State<App>) -> AppInfo {
     }
 }
 
+const REPO: &str = "https://github.com/demon12-eng/manga-translator";
+
+/// The app's own pages, by name, so the window cannot open any other address.
+fn page_url(page: &str) -> Option<String> {
+    Some(match page {
+        "source" => REPO.into(),
+        "releases" => format!("{REPO}/releases"),
+        "issues" => format!("{REPO}/issues"),
+        "privacy" => format!("{REPO}/blob/main/PRIVACY.md"),
+        "licences" => format!("{REPO}/blob/main/THIRD_PARTY.md"),
+        _ => return None,
+    })
+}
+
+/// Opens one of the app's own pages in the user's browser.
+#[tauri::command]
+fn open_page(page: String) -> Res<()> {
+    let url = page_url(&page).ok_or("There is no such page.")?;
+    let mut c = if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
+    };
+    c.arg(&url).spawn().map(drop).map_err(|e| format!("The browser could not be opened ({e}). The address is {url}"))
+}
+
 /// A free folder name for a new project next to its first input.
 #[tauri::command]
 fn suggest_dir(input: String) -> String {
@@ -1126,6 +1154,7 @@ pub fn run() {
             key_exists,
             set_key,
             app_info,
+            open_page,
             suggest_dir,
         ])
         .build(tauri::generate_context!())
@@ -1141,6 +1170,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_apps_own_pages_can_be_opened() {
+        for p in ["source", "releases", "issues", "privacy", "licences"] {
+            assert!(page_url(p).unwrap().starts_with(REPO));
+        }
+        assert!(page_url("https://example.com").is_none() && page_url("").is_none());
+    }
 
     #[test]
     fn the_story_check_asks_until_the_user_decides() {

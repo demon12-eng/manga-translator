@@ -107,4 +107,4 @@ jobs:
           mapfile -t files < <(find release -type f | sort)
           printf '%s\n' "${files[@]}"
           gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-            --draft --title "Manga Translator ${GITHUB_REF_NAME#v}" --generate-notes
+            --draft --title "Ori's Manga Translator ${GITHUB_REF_NAME#v}" --generate-notes

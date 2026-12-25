@@ -712,3 +712,12 @@ details.notes > summary .small {
   outline-offset: 4px;
   border-radius: 4px;
 }
+
+.plain-list {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+.plain-list li + li {
+  margin-top: 6px;
+}
