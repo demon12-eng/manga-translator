@@ -63,16 +63,17 @@ for llama.cpp).
 
 - Story check in a GitHub build just before 0.1.4, on a Windows laptop with an RTX 4060 (8 GB)
   and 16 GB of memory, through `mtl`: a 26-page Japanese chapter (131 lines)
-  was read, translated and lettered in under 5 minutes, and checked in 6. All
-  six known lines about the wrong person were listed and nothing else; both
-  recommended ones were right. That chapter was also used while the method was
+  was read, translated and lettered in under 5 minutes, and checked in 6. Six
+  of seven lines about the wrong person were listed (the seventh leaves the
+  person out in English too, "Take care of it" for "I'll treasure it") and
+  nothing else; both recommended ones were right. That chapter was also used while the method was
   being developed, so the unseen test above is the fair measure.
   A second chapter (22 pages, 88 lines): 7 lines listed, 3 of them real
   mistakes with the right fix, 4 that were fine, none recommended, and one known
   mistake missed. The check was killed after 2 of 16 pages: the model server
   ended with it, the next run did the other 14, and a third had nothing to do.
 - One comparison with a cloud model (same chapter, text only): Claude Opus 5.6
-  got the same six lines right in one pass, 33,230 tokens in and 2,584 out,
+  got all seven right in one pass, 33,230 tokens in and 2,584 out,
   $0.18, 23 seconds.
 
 ### Not verified yet
