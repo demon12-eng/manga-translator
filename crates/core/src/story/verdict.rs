@@ -220,7 +220,7 @@ mod tests {
             ("Find our hat", p(She, She), [she, she], she, (Check, She, "")),
             ("Find its hat", p(She, She), [she, she], she, (Check, She, "")),
             // A person does not become a thing.
-            ("Find my hat", p(It, He), [Some(It), Some(It)], None, (Dismissed, He, "")),
+            ("Find my hat", p(It, He), [Some(It), Some(It)], None, (Dismissed, He, "her")),
             // Titles go by the two passes, and by the notes.
             ("Yes, master", p(She, She), [she, she], she, (Recommend, She, "")),
             ("Yes, master", p(She, She), [he, he], he, (Check, She, "")),
