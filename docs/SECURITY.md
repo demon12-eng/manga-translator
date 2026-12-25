@@ -88,10 +88,9 @@ from them.
 
 `gemma-4-12b-it-qat-q4_0` comes from the official `google` organisation on
 Hugging Face, pinned to a commit, with its size and SHA-256 recorded in the
-registry. The file has **not** been downloaded on the development machine, so
-the structure check (step 3 under "Adding a model" in DEVELOPMENT.md) is still
-to be done. The app itself checks the hash and the structure of every download
-before use.
+registry. The downloaded file matched that hash and passed the structure check
+(step 3 under "Adding a model" in DEVELOPMENT.md). The app itself checks the hash
+and the structure of every download before use.
 
 ### What could not be checked
 
