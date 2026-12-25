@@ -19,7 +19,13 @@ interface Progress {
   text: string;
   done: number;
   total: number;
+  /** When the check began, and what is left going by the pace so far. */
+  since?: number;
+  left?: string;
 }
+
+/** Pages done before their pace says something. */
+const PACE = 3;
 
 export interface CheckOptions {
   units?: number[] | null;
@@ -61,9 +67,14 @@ export function useStory({ unit, place }: Words, onError: (e: unknown) => void) 
     const un = listen<StoryEvent>("story", ({ payload: e }) => {
       if (e.type === "notes")
         setProgress({ text: `Reading the story, step ${e.done + 1} of ${e.total} (${e.place})`, done: 0, total: 0 });
-      else if (e.type === "started") setProgress({ text: `Story check (${e.place})`, done: 0, total: e.total });
+      else if (e.type === "started") setProgress({ text: `Story check (${e.place})`, done: 0, total: e.total, since: Date.now() });
       else {
-        setProgress((p) => (p ? { ...p, done: e.done, total: e.total } : p));
+        setProgress((p) => {
+          if (!p) return p;
+          const spent = (Date.now() - (p.since ?? Date.now())) / 60000;
+          const left = e.done >= PACE && e.done < e.total ? minutes((spent / e.done) * (e.total - e.done)) : undefined;
+          return { ...p, done: e.done, total: e.total, left };
+        });
         api.storySuggestions().then(setItems).catch(onError);
       }
     });
@@ -226,6 +237,7 @@ export default function StoryPanel({
                   {progress && progress.total > 0 && !progress.text.startsWith("Downloading")
                     ? `: ${progress.done} of ${units(progress.total)}`
                     : "…"}
+                  {progress?.left && <span className="muted"> · {progress.left} left</span>}
                 </span>
                 <button className="danger" onClick={() => api.cancel()}>
                   Stop
@@ -305,9 +317,13 @@ export default function StoryPanel({
   );
 }
 
-/** Measured: about 5 minutes per 100 lines. */
+/** Measured: 9 to 10 minutes per 100 lines. */
 function time(lines: number) {
-  const m = Math.max(1, Math.round(lines / 20));
+  return minutes(lines / 10);
+}
+
+function minutes(n: number) {
+  const m = Math.max(1, Math.round(n));
   if (m >= 90) return `about ${Math.round(m / 60)} hours`;
   return m === 1 ? "about a minute" : `about ${m} minutes`;
 }
@@ -642,7 +658,7 @@ export function StoryQuestion({ onClose, onError }: { onClose: (check: boolean) 
         const need = all.filter((m) => s.missing.includes(m.id));
         const bytes = need.reduce((a, m) => a + m.size, 0);
         const what = need.length ? `One download first: ${size(bytes)} (${need.map((m) => m.name).join(", ")}). ` : "Nothing to download. ";
-        setCost(`${what}It runs on this computer and takes about 5 minutes per 100 lines on a laptop graphics card with 8 GB.`);
+        setCost(`${what}It runs on this computer and takes about 10 minutes per 100 lines on a laptop graphics card with 8 GB.`);
       })
       .catch(() => {});
   }, []);

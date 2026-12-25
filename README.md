@@ -85,7 +85,7 @@ guess. After **Translate all** the app asks once whether to check this; change
 the answer in Settings → **Story check**, or run it any time from the
 **Story check** tab.
 
-- It runs on your computer only, in about 5 minutes per 100 lines on a laptop
+- It runs on your computer only, in about 10 minutes per 100 lines on a laptop
   graphics card with 8 GB. The translation model is closed first; only one model
   is in memory at a time. **Stop** keeps what is done.
 - On the first run the second model reads the text and writes story notes: a
@@ -106,8 +106,19 @@ the answer in Settings → **Story check**, or run it any time from the
   every answer agreed and it is settled who that person is.
 
 The list is a hint, not a verdict: some of the lines on it are fine as they are,
-and mistakes in lines without such a word are not found. The method was tested
-with Japanese comics; novels and other languages are experimental.
+and mistakes in lines without such a word are not found. In a small test with
+four made-up Japanese comic chapters it had not seen before (207 lines,
+translated into English by PLaMo 3 Translate 8B, genders confirmed by the user):
+
+| | |
+| --- | --- |
+| Lines about the wrong person that it listed | 21 of 29 |
+| Of those, right with the first version offered | 18 of 21 |
+| **Recommended** changes that were right | 8 of 8 |
+| Listed lines that were already fine | 6 of 27 |
+
+Results vary with the story and the translation. Novels and other languages are
+experimental.
 
 ### Novels and light novels
 

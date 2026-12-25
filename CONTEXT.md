@@ -16,7 +16,7 @@ this file with every push.
 | macOS and Linux | Packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
 | Languages | Comics from 15 source languages (manga-ocr for Japanese, PaddleOCR for the rest), 28 targets; several languages per project. |
 | Novels | Book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML and scanned pages (`novel/scan.rs`: page layout, columns, paragraph rebuilding; `Engine::read_scans`), export EPUB/DOCX/TXT/MD/HTML. |
-| Story check | Optional second model that finds lines about the wrong person (`crates/core/src/story*`, `StoryPanel.tsx`, `mtl story`). English targets only. The method was tuned and tested in scripts with the real model on Japanese comics; the app's port of it is tested against stand-in servers. |
+| Story check | Optional second model that finds lines about the wrong person (`crates/core/src/story*`, `StoryPanel.tsx`, `mtl story`). English targets only. The method was tuned and tested in scripts with the real model on Japanese comics (final test: four unseen, made-up chapters, 207 lines, genders confirmed; 21 of 29 wrong lines listed, 18 of them right at once, 8 of 8 recommended right, 6 of 27 listed lines were fine); the app's port of it is tested against stand-in servers. |
 
 ### Verified on the development machine
 
@@ -129,10 +129,9 @@ for llama.cpp).
   original twice, and let it judge the versions side by side twice. Its answer
   on he or she is only as good as the notes, so a gender is a guess until a word
   in the text or the user settles it, and the word is shown with its line
-  because it can be about someone else. About four of five lines are only worth
-  a look, so the list asks a question instead of correcting. Recommended is rare
-  on purpose.
-  Replies are kept, so confirming a guess needs no model. Drafted names are not
+  because it can be about someone else (it was, once, in the final test). Most
+  lines are only worth a look, so the list asks a question instead of
+  correcting. Recommended is rare on purpose. Replies are kept, so confirming a guess needs no model. Drafted names are not
   forced on PLaMo or Hy-MT2 and are not part of the translate hash.
 - **Edits.** Regions the user drew, moved, skipped or restyled survive a new
   detection; new detections that overlap them are dropped.

@@ -19,7 +19,7 @@
 - The app asks once, after a translation, whether to always check; the choice
   is in Settings → **Story check**. It always runs on your computer. The model
   (Gemma 4 12B, 6.5 GB, Apache-2.0) is downloaded only if you agree; a profile
-  can name another model or your own llama.cpp server instead. It takes about 5
+  can name another model or your own llama.cpp server instead. It takes about 10
   minutes per 100 lines on a laptop graphics card with 8 GB.
 - **Story notes**: characters can have a gender and a few words on who they
   are, and a project a summary and a synopsis (pasted or from a .txt file). The
