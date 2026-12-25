@@ -102,8 +102,6 @@ export interface Profile {
     backend: Profile["translate"]["backend"];
     model: string;
     base_url?: string | null;
-    api_key_ref?: string | null;
-    temperature: number;
     use_gpu: boolean;
     context_tokens: number;
   };
@@ -163,6 +161,10 @@ export interface Character {
   gender?: Gender;
   /** Who they are, in a few words. */
   about?: string;
+  /** How a model says they talk. */
+  speech?: string;
+  /** The word in the text that proves a drafted gender. */
+  proof?: string;
   /** Fields a model filled in: "name", "gender", "about". */
   drafted?: string[];
 }
@@ -175,12 +177,15 @@ export interface AppSettings {
 export interface StoryState {
   /** Why the check cannot run for this project, if it cannot. */
   unavailable: string | null;
+  source_lang: string;
+  people: Character[];
   notes: { summary: string; synopsis: string; summary_drafted: boolean; drafted_at: string };
   /** Pages with something to check, and those not checked yet or changed since. */
   total: number;
   due: number;
+  /** Lines on the pages that are due. */
+  lines: number;
   missing: string[];
-  host: string | null;
 }
 export interface Suggestion {
   /** The region or paragraph. */
@@ -192,13 +197,15 @@ export interface Suggestion {
   source: string;
   now: string;
   suggested: string;
+  /** The line with other people in it. */
+  others: string[];
   reason: string;
   speaker: string;
-  about: string;
+  listener: string;
   recommended: boolean;
 }
 export type StoryEvent =
-  | { type: "notes"; place: string }
+  | { type: "notes"; place: string; done: number; total: number }
   | { type: "started"; total: number; place: string }
   | { type: "unit-done"; unit: number; done: number; total: number; error: string | null };
 export interface StorySummary {
@@ -213,8 +220,6 @@ export interface StorySummary {
 }
 export interface Plan {
   translate: string;
-  /** The host the story check sends text to, if it is not this computer. */
-  review: string | null;
   sends_images: boolean;
   missing: string[];
 }
@@ -368,6 +373,8 @@ export const api = {
   storyState: () => invoke<StoryState>("story_state"),
   setStoryNotes: (summary: string, synopsis: string) =>
     invoke<StoryState["notes"]>("set_story_notes", { summary, synopsis }),
+  /** Who is a "woman", a "man" or "unknown", by their names in the original. */
+  settlePeople: (who: [string, Gender][]) => invoke<void>("settle_people", { who }),
   checkStory: (req: { units?: number[] | null; again?: boolean; notes_only?: boolean }) =>
     invoke<StorySummary>("check_story", { req }),
   storySuggestions: () => invoke<Suggestion[]>("story_suggestions"),

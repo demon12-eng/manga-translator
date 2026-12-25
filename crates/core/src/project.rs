@@ -896,6 +896,8 @@ impl Project {
                 c.about.clear();
             }
             c.drafted.clear();
+            c.speech.clear();
+            c.proof.clear();
         }
         Ok(v)
     }
@@ -980,10 +982,6 @@ impl StoryProject for Project {
 
     fn is_prose(&self) -> bool {
         false
-    }
-
-    fn terms(&self) -> Result<Vec<Term>> {
-        self.glossary()
     }
 
     fn people(&self) -> Result<Vec<Character>> {

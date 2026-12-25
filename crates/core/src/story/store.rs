@@ -4,12 +4,12 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::MutexGuard};
 
-use anyhow::Result;
-use mt_backends::translate::{Character, Term};
+use anyhow::{Context, Result};
+use mt_backends::translate::Character;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-use super::{Notes, Second, Unit};
+use super::{Notes, Unit};
 use crate::{profile::Profile, util::now};
 
 /// Part of a numbered migration, so never edit it once it has shipped.
@@ -19,13 +19,16 @@ macro_rules! story_tables {
         r#"
     CREATE TABLE person (
       source_name TEXT PRIMARY KEY, gender TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '',
-      drafted TEXT NOT NULL DEFAULT '');
+      speech TEXT NOT NULL DEFAULT '', proof TEXT NOT NULL DEFAULT '', drafted TEXT NOT NULL DEFAULT '');
     CREATE TABLE story_check (
-      unit INTEGER NOT NULL, lang TEXT NOT NULL, input_hash TEXT NOT NULL, reply TEXT NOT NULL,
-      finished_at TEXT NOT NULL, PRIMARY KEY (unit, lang));
+      unit INTEGER NOT NULL, lang TEXT NOT NULL, input_hash TEXT NOT NULL, people TEXT NOT NULL,
+      gendered INTEGER NOT NULL, asked TEXT NOT NULL, finished_at TEXT NOT NULL, PRIMARY KEY (unit, lang));
+    CREATE TABLE story_reply (
+      key TEXT PRIMARY KEY, unit INTEGER NOT NULL, lang TEXT NOT NULL, input_hash TEXT NOT NULL, reply TEXT NOT NULL);
     CREATE TABLE suggestion (
       line INTEGER NOT NULL, lang TEXT NOT NULL, source TEXT NOT NULL, made_for TEXT NOT NULL,
-      suggested TEXT NOT NULL, reason TEXT NOT NULL, speaker TEXT NOT NULL, about TEXT NOT NULL,
+      suggested TEXT NOT NULL, others TEXT NOT NULL DEFAULT '[]', reason TEXT NOT NULL, speaker TEXT NOT NULL,
+      listener TEXT NOT NULL,
       recommended INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','kept','used')), PRIMARY KEY (line, lang));
     "#
@@ -45,10 +48,12 @@ pub struct Suggestion {
     pub source: String,
     pub now: String,
     pub suggested: String,
-    /// In plain words.
+    /// The line with other people in it, at most three.
+    pub others: Vec<String>,
+    /// In the model's words.
     pub reason: String,
     pub speaker: String,
-    pub about: String,
+    pub listener: String,
     pub recommended: bool,
 }
 
@@ -56,10 +61,24 @@ pub struct Suggestion {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Finding {
     pub suggested: String,
+    pub others: Vec<String>,
     pub reason: String,
     pub speaker: String,
-    pub about: String,
+    pub listener: String,
     pub recommended: bool,
+}
+
+/// What a unit was checked with.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Record {
+    /// Hash of all inputs except the two below.
+    pub hash: String,
+    /// Hash of who is a woman or a man, and whether that is settled.
+    pub people: String,
+    /// Whether that made a difference to the unit.
+    pub gendered: bool,
+    /// The translations that were checked, by line.
+    pub asked: BTreeMap<i64, String>,
 }
 
 /// A project the story check can work on.
@@ -70,7 +89,6 @@ pub trait StoryProject: Send + Sync {
     fn profile(&self) -> Result<Profile>;
     /// A novel rather than a comic.
     fn is_prose(&self) -> bool;
-    fn terms(&self) -> Result<Vec<Term>>;
     fn people(&self) -> Result<Vec<Character>>;
     /// Stores characters as they are, with their marks.
     fn save_people(&self, people: &[Character]) -> Result<()>;
@@ -108,38 +126,77 @@ pub trait StoryProject: Send + Sync {
         self.save_notes(&n)
     }
 
-    /// The inputs a unit was checked with, and the second version of its lines.
-    fn checked(&self, unit: i64, lang: &str) -> Result<Option<(String, BTreeMap<i64, Second>)>> {
-        let row: Option<(String, String)> = self
-            .conn()
-            .query_row("SELECT input_hash, reply FROM story_check WHERE unit = ? AND lang = ?", params![unit, lang], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()?;
-        Ok(row.and_then(|(h, r)| Some((h, serde_json::from_str(&r).ok()?))))
+    /// The user says who is a woman ("woman"), a man ("man") or neither, or not
+    /// known ("unknown"). The names are those in the original.
+    fn settle(&self, who: &[(String, String)]) -> Result<()> {
+        let mut people = self.people()?;
+        for (name, gender) in who {
+            let gender = if gender.trim().is_empty() { "unknown" } else { gender.trim() };
+            let c = people.iter_mut().find(|c| c.source_name == *name).context("That character is no longer in the notes.")?;
+            if c.gender != gender {
+                c.proof.clear();
+            }
+            c.gender = gender.into();
+            c.drafted.retain(|f| f != "gender");
+        }
+        self.save_people(&people)
     }
 
-    /// Saves a unit's check: the second version, and what was found in the
-    /// lines that were compared. With `fresh` off the second version is an old
-    /// one, and suggestions already made from it stay as they are.
-    fn save_check(
-        &self,
-        unit: &Unit,
-        lang: &str,
-        hash: &str,
-        reply: &BTreeMap<i64, Second>,
-        found: &BTreeMap<i64, Finding>,
-        fresh: bool,
-    ) -> Result<()> {
+    fn checked(&self, unit: i64, lang: &str) -> Result<Option<Record>> {
+        let row: Option<(String, String, bool, String)> = self
+            .conn()
+            .query_row(
+                "SELECT input_hash, people, gendered, asked FROM story_check WHERE unit = ? AND lang = ?",
+                params![unit, lang],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        Ok(row.and_then(|(hash, people, gendered, asked)| {
+            Some(Record { hash, people, gendered, asked: serde_json::from_str(&asked).ok()? })
+        }))
+    }
+
+    /// Forgets that these units were checked, and every reply about them.
+    /// Unit 0 stands for the notes.
+    fn forget_checks(&self, units: &[i64], lang: &str) -> Result<()> {
         let mut c = self.conn();
         let t = c.transaction()?;
-        if fresh {
-            t.execute(
-                "INSERT OR REPLACE INTO story_check (unit, lang, input_hash, reply, finished_at) VALUES (?,?,?,?,?)",
-                params![unit.id, lang, hash, serde_json::to_string(reply)?, now()],
-            )?;
+        for u in units {
+            t.execute("DELETE FROM story_check WHERE unit = ? AND lang = ?", params![u, lang])?;
+            t.execute("DELETE FROM story_reply WHERE unit = ? AND lang = ?", params![u, lang])?;
         }
-        for l in unit.lines.iter().filter(|l| l.is_checked()) {
+        t.commit()?;
+        Ok(())
+    }
+
+    fn kept_reply(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT reply FROM story_reply WHERE key = ?", [key], |r| r.get(0)).optional()?)
+    }
+
+    fn keep_reply(&self, key: &str, unit: i64, lang: &str, hash: &str, reply: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO story_reply (key, unit, lang, input_hash, reply) VALUES (?,?,?,?,?)",
+            params![key, unit, lang, hash, reply],
+        )?;
+        Ok(())
+    }
+
+    /// Saves a unit's check and what it found in the lines the user has not
+    /// changed since. Replies kept for other inputs are dropped; those for
+    /// another set of genders stay, in case the user changes one back.
+    fn save_check(&self, unit: &Unit, lang: &str, record: &Record, found: &BTreeMap<i64, Finding>) -> Result<()> {
+        let mut c = self.conn();
+        let t = c.transaction()?;
+        t.execute(
+            "INSERT OR REPLACE INTO story_check (unit, lang, input_hash, people, gendered, asked, finished_at)
+             VALUES (?,?,?,?,?,?,?)",
+            params![unit.id, lang, record.hash, record.people, record.gendered, serde_json::to_string(&record.asked)?, now()],
+        )?;
+        t.execute(
+            "DELETE FROM story_reply WHERE unit = ? AND lang = ? AND input_hash != ?",
+            params![unit.id, lang, record.hash],
+        )?;
+        for l in unit.lines.iter().filter(|l| l.is_checked() && record.asked.get(&l.id) == Some(&l.current)) {
             let same: Option<String> = t
                 .query_row(
                     "SELECT status FROM suggestion WHERE line = ? AND lang = ? AND source = ? AND made_for = ?",
@@ -147,17 +204,20 @@ pub trait StoryProject: Send + Sync {
                     |r| r.get(0),
                 )
                 .optional()?;
-            let f = found.get(&l.id);
             // A line the user chose to keep stays dismissed while it reads the same.
-            if same.as_deref() == Some("kept") || (same.is_some() && f.is_some() && !fresh) {
+            if same.as_deref() == Some("kept") {
                 continue;
             }
             t.execute("DELETE FROM suggestion WHERE line = ? AND lang = ?", params![l.id, lang])?;
-            if let Some(f) = f {
+            if let Some(f) = found.get(&l.id) {
                 t.execute(
-                    "INSERT INTO suggestion (line, lang, source, made_for, suggested, reason, speaker, about, recommended)
-                     VALUES (?,?,?,?,?,?,?,?,?)",
-                    params![l.id, lang, l.source, l.current, f.suggested, f.reason, f.speaker, f.about, f.recommended],
+                    "INSERT INTO suggestion
+                       (line, lang, source, made_for, suggested, others, reason, speaker, listener, recommended)
+                     VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    params![
+                        l.id, lang, l.source, l.current, f.suggested, serde_json::to_string(&f.others)?, f.reason,
+                        f.speaker, f.listener, f.recommended
+                    ],
                 )?;
             }
         }
@@ -172,7 +232,7 @@ pub trait StoryProject: Send + Sync {
         let units = self.units()?;
         let c = self.conn();
         let mut s = c.prepare(
-            "SELECT line, source, made_for, suggested, reason, speaker, about, recommended
+            "SELECT line, source, made_for, suggested, others, reason, speaker, listener, recommended
              FROM suggestion WHERE lang = ? AND status != 'kept'",
         )?;
         let mut open: BTreeMap<i64, Suggestion> = s
@@ -182,10 +242,11 @@ pub trait StoryProject: Send + Sync {
                     source: r.get(1)?,
                     now: r.get(2)?,
                     suggested: r.get(3)?,
-                    reason: r.get(4)?,
-                    speaker: r.get(5)?,
-                    about: r.get(6)?,
-                    recommended: r.get(7)?,
+                    others: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                    reason: r.get(5)?,
+                    speaker: r.get(6)?,
+                    listener: r.get(7)?,
+                    recommended: r.get(8)?,
                     ..Default::default()
                 })
             })?
@@ -225,6 +286,7 @@ pub trait StoryProject: Send + Sync {
 /// Forgets a removed language.
 pub(crate) fn forget_language(c: &Connection, lang: &str) -> Result<()> {
     c.execute("DELETE FROM story_check WHERE lang = ?", [lang])?;
+    c.execute("DELETE FROM story_reply WHERE lang = ?", [lang])?;
     c.execute("DELETE FROM suggestion WHERE lang = ?", [lang])?;
     Ok(())
 }
@@ -232,18 +294,16 @@ pub(crate) fn forget_language(c: &Connection, lang: &str) -> Result<()> {
 /// Adds what the book knows about its people to one language's characters,
 /// and the people that language has no name for yet.
 pub(crate) fn with_people(c: &Connection, mut characters: Vec<Character>) -> Result<Vec<Character>> {
-    let mut s = c.prepare_cached("SELECT source_name, gender, about, drafted FROM person ORDER BY rowid")?;
-    let people = s.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
-    })?;
+    let mut s = c.prepare_cached("SELECT source_name, gender, about, speech, proof, drafted FROM person ORDER BY rowid")?;
+    let people = s.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?]))?;
     for p in people {
-        let (name, gender, about, drafted) = p?;
+        let [name, gender, about, speech, proof, drafted]: [String; 6] = p?;
         let i = characters.iter().position(|c| c.source_name == name).unwrap_or_else(|| {
             characters.push(Character { source_name: name, ..Default::default() });
             characters.len() - 1
         });
         let c = &mut characters[i];
-        (c.gender, c.about) = (gender, about);
+        (c.gender, c.about, c.speech, c.proof) = (gender, about, speech, proof);
         c.drafted.extend(drafted.split_whitespace().map(String::from));
     }
     Ok(characters)
@@ -255,13 +315,13 @@ pub(crate) fn save_people(c: &Connection, characters: &[Character]) -> Result<()
     c.execute("DELETE FROM person", [])?;
     for p in characters.iter().filter(|p| !p.source_name.trim().is_empty()) {
         let (gender, about) = (p.gender.trim(), p.about.trim());
-        if gender.is_empty() && about.is_empty() && !p.target_name.trim().is_empty() {
+        if gender.is_empty() && about.is_empty() && p.speech.is_empty() && !p.target_name.trim().is_empty() {
             continue;
         }
         let drafted: Vec<&str> = p.drafted.iter().map(String::as_str).filter(|f| *f != "name").collect();
         c.execute(
-            "INSERT OR REPLACE INTO person (source_name, gender, about, drafted) VALUES (?,?,?,?)",
-            params![p.source_name.trim(), gender, about, drafted.join(" ")],
+            "INSERT OR REPLACE INTO person (source_name, gender, about, speech, proof, drafted) VALUES (?,?,?,?,?,?)",
+            params![p.source_name.trim(), gender, about, p.speech, p.proof, drafted.join(" ")],
         )?;
     }
     Ok(())

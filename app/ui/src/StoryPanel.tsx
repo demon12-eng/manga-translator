@@ -7,6 +7,7 @@ import {
   message,
   size,
   type Character,
+  type Gender,
   type ModelView,
   type StoryEvent,
   type StoryState,
@@ -58,7 +59,8 @@ export function useStory({ unit, place }: Words, onError: (e: unknown) => void) 
 
   useEffect(() => {
     const un = listen<StoryEvent>("story", ({ payload: e }) => {
-      if (e.type === "notes") setProgress({ text: `Reading the story (${e.place})`, done: 0, total: 0 });
+      if (e.type === "notes")
+        setProgress({ text: `Reading the story, step ${e.done + 1} of ${e.total} (${e.place})`, done: 0, total: 0 });
       else if (e.type === "started") setProgress({ text: `Story check (${e.place})`, done: 0, total: e.total });
       else {
         setProgress((p) => (p ? { ...p, done: e.done, total: e.total } : p));
@@ -115,8 +117,6 @@ export function useStory({ unit, place }: Words, onError: (e: unknown) => void) 
       if (r.missed) parts.push(`${r.missed} line${r.missed === 1 ? "" : "s"} got no usable answer.`);
       if (r.failed.length)
         parts.push(`${r.failed.length} failed: ${r.failed.slice(0, 3).map(([n, e]) => `${place} ${n}: ${e}`).join("; ")}`);
-      const hosts = Object.keys(r.egress ?? {}).filter((h) => !/^(127\.|localhost|\[::1\])/.test(h));
-      if (hosts.length) parts.push(`Sent text to ${hosts.join(", ")}.`);
       setResult(parts.filter(Boolean).join(" "));
     } catch (e) {
       // Stopping a download arrives as an error.
@@ -193,6 +193,14 @@ export default function StoryPanel({
       await api.keepLine(items[i].line);
       await story.reload();
     });
+  const settle = async (who: [string, Gender][]) => {
+    try {
+      await api.settlePeople(who);
+      await story.reload();
+    } catch (e) {
+      onError(e);
+    }
+  };
   const move = (i: number) => items[i] && cards.current[items[i].line]?.focus();
 
   const recommended = items.filter((s) => s.recommended);
@@ -205,10 +213,10 @@ export default function StoryPanel({
       ) : (
         <>
           <p className="muted small" style={{ margin: 0 }}>
-            A second model translates the text again without seeing the first version. Lines where the two disagree about
-            who is meant are listed here for you to decide.
-            {state.host ? ` The original text and the notes go to ${state.host}.` : ""}
+            A second model reads the story and lists the lines that seem to name the wrong person, for you to decide.
+            {!state.source_lang.startsWith("ja") && " It was tested for Japanese; other languages are experimental."}
           </p>
+          <Cast people={state.people} lang={state.source_lang} onSettle={settle} />
           {checking ? (
             <div className="col" style={{ gap: 6 }} aria-live="polite">
               <div className="row">
@@ -241,6 +249,11 @@ export default function StoryPanel({
                 </button>
               )}
               {!state.total && <span className="muted small">Translate something first.</span>}
+              {state.due > 0 && (
+                <span className="muted small">
+                  {state.lines} line{state.lines === 1 ? "" : "s"}, {time(state.lines)} on a laptop graphics card with 8 GB
+                </span>
+              )}
             </div>
           )}
           {result && !checking && <span className="small">{result}</span>}
@@ -263,6 +276,7 @@ export default function StoryPanel({
         <Card
           key={s.line}
           s={s}
+          lang={state.source_lang}
           words={words}
           on={current === s.line}
           reachable={current === s.line || (i === 0 && !items.some((x) => x.line === current))}
@@ -283,15 +297,92 @@ export default function StoryPanel({
       ))}
       {items.length > 0 && (
         <span className="muted small">
-          <kbd>↑</kbd> <kbd>↓</kbd> next line, <kbd>U</kbd> use, <kbd>E</kbd> edit, <kbd>K</kbd> keep.
+          <kbd>↑</kbd> <kbd>↓</kbd> next line, <kbd>U</kbd> use, <kbd>1</kbd> to <kbd>3</kbd> use another version, <kbd>E</kbd> edit,{" "}
+          <kbd>K</kbd> keep.
         </span>
       )}
     </>
   );
 }
 
+/** Measured: about 5 minutes per 100 lines. */
+function time(lines: number) {
+  const m = Math.max(1, Math.round(lines / 20));
+  if (m >= 90) return `about ${Math.round(m / 60)} hours`;
+  return m === 1 ? "about a minute" : `about ${m} minutes`;
+}
+
+const settled = (c: Character) => !!c.gender && (!c.drafted?.includes("gender") || !!c.proof);
+const CALLED: [Gender, string][] = [
+  ["man", "He"],
+  ["woman", "She"],
+  ["unknown", "Neither or unknown"],
+];
+
+/** Who is a woman or a man, as far as the notes only guess it. The check does not wait for it. */
+function Cast({ people, lang, onSettle }: { people: Character[]; lang: string; onSettle: (who: [string, Gender][]) => void }) {
+  const open = people.filter((c) => !settled(c));
+  const done = people.filter(settled);
+  if (!open.length) return null;
+  const shown = (c: Character): Gender => (c.gender === "man" || c.gender === "woman" ? c.gender : "unknown");
+  const row = (c: Character) => (
+    <div key={c.source_name} className="who">
+      <div>
+        <strong>{c.target_name || c.source_name}</strong>{" "}
+        {c.target_name && (
+          <span className="muted small" lang={lang}>
+            {c.source_name}
+          </span>
+        )}
+      </div>
+      {c.about && (
+        <span className="muted small about" title={c.about}>
+          {c.about}
+        </span>
+      )}
+      <div className="row wrap" role="group" aria-label={`${c.target_name || c.source_name} is`}>
+        {CALLED.map(([g, n]) => (
+          <button key={g} className={shown(c) === g ? "on" : ""} aria-pressed={shown(c) === g} onClick={() => onSettle([[c.source_name, g]])}>
+            {n}
+          </button>
+        ))}
+        {settled(c) && (
+          <span className="muted small">
+            {c.proof ? (
+              <>
+                proven by “<span lang={lang}>{c.proof}</span>”
+              </>
+            ) : (
+              "set by you"
+            )}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+  return (
+    <div className="cast">
+      <h3>Who is who?</h3>
+      <span className="small">
+        {open.length === 1 ? "1 person needs" : `${open.length} people need`} a quick look: this makes the suggestions better.
+      </span>
+      {open.map(row)}
+      <button className="primary" onClick={() => onSettle(open.map((c) => [c.source_name, shown(c)]))}>
+        Looks right
+      </button>
+      {done.length > 0 && (
+        <details>
+          <summary className="muted small">Already known: {done.map((c) => c.target_name || c.source_name).join(", ")}</summary>
+          {done.map(row)}
+        </details>
+      )}
+    </div>
+  );
+}
+
 function Card({
   s,
+  lang,
   words,
   on,
   reachable,
@@ -303,6 +394,8 @@ function Card({
   onMove,
 }: {
   s: Suggestion;
+  /** The language of the original. */
+  lang: string;
   words: Words;
   on: boolean;
   /** The one card Tab stops at; the arrows go to the others. */
@@ -332,13 +425,14 @@ function Card({
       e: () => setText(s.suggested),
       k: onKeep,
     };
+    s.others.forEach((t, i) => (act[i + 1] = () => onUse(t)));
     const f = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (f) {
       e.preventDefault();
       f();
     }
   }
-  const who = [s.speaker && `${s.speaker} is speaking`, s.about && `about ${s.about}`].filter(Boolean).join(", ");
+  const to = s.listener && !/^(nobody|none)$/i.test(s.listener) ? `, to ${s.listener}` : "";
   return (
     <div
       ref={(el) => {
@@ -359,7 +453,7 @@ function Card({
         </span>
         {s.recommended && <span className="badge local">Recommended</span>}
       </div>
-      <span className="muted" lang="ja" style={{ whiteSpace: "pre-wrap" }}>
+      <span className="muted" lang={lang} style={{ whiteSpace: "pre-wrap" }}>
         {s.source}
       </span>
       <div className="versions">
@@ -383,7 +477,22 @@ function Card({
         )}
       </div>
       <span className="issue">{s.reason}</span>
-      {who && <span className="small muted">{who}</span>}
+      {s.speaker && (
+        <span className="small muted">
+          Speaking: {s.speaker}
+          {to}
+        </span>
+      )}
+      {s.others.length > 0 && text == null && (
+        <div className="others">
+          <span className="small muted">Or use</span>
+          {s.others.map((t) => (
+            <button key={t} title="Use this version" onClick={() => onUse(t)}>
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="row">
         <button className={on ? "primary" : ""} disabled={text != null && !text.trim()} onClick={() => onUse(text ?? s.suggested)}>
           Use
@@ -394,7 +503,7 @@ function Card({
           <button onClick={done}>Cancel</button>
         )}
         <button title="Keep the line as it is and do not suggest this again" onClick={onKeep}>
-          Keep
+          Keep as now
         </button>
       </div>
     </div>
@@ -418,7 +527,7 @@ function Notes({
   const n = state.notes;
   const [summary, setSummary] = useState(n.summary);
   const [synopsis, setSynopsis] = useState(n.synopsis);
-  const [people, setPeople] = useState<Character[]>([]);
+  const [people, setPeople] = useState<Character[]>(state.people);
   const [dirty, setDirty] = useState(false);
   const typed = useRef(false);
   typed.current = dirty;
@@ -428,7 +537,7 @@ function Notes({
     if (typed.current) return;
     setSummary(n.summary);
     setSynopsis(n.synopsis);
-    api.characters().then(setPeople).catch(onError);
+    setPeople(state.people);
   }, [n]);
 
   async function save(who = people) {
@@ -493,6 +602,7 @@ function Notes({
         />
         <People
           people={people}
+          lang={state.source_lang}
           onEdit={(p) => {
             setPeople(p);
             setDirty(true);
@@ -538,7 +648,7 @@ export function StoryQuestion({ onClose, onError }: { onClose: (check: boolean) 
         const need = all.filter((m) => s.missing.includes(m.id));
         const bytes = need.reduce((a, m) => a + m.size, 0);
         const what = need.length ? `One download first: ${size(bytes)} (${need.map((m) => m.name).join(", ")}). ` : "Nothing to download. ";
-        setCost(what + (s.host ? `The original text goes to ${s.host}.` : "It runs on this computer and makes translating take longer."));
+        setCost(`${what}It runs on this computer and takes about 5 minutes per 100 lines on a laptop graphics card with 8 GB.`);
       })
       .catch(() => {});
   }, []);
@@ -547,8 +657,8 @@ export function StoryQuestion({ onClose, onError }: { onClose: (check: boolean) 
       <div className="card modal" role="dialog" aria-labelledby="story-question">
         <h2 id="story-question">Check the story too?</h2>
         <p style={{ margin: 0, lineHeight: 1.5 }}>
-          A second model can translate the text again on its own and point out lines where the two versions disagree about
-          who is meant, such as “his” where it should be “her”. You decide about each line; nothing is changed by itself.
+          A second model can read the story and point out lines that name the wrong person, such as “his” where it should
+          be “her”. You decide about each line; nothing is changed by itself.
         </p>
         <span className="muted">{cost}</span>
         <div className="row" style={{ justifyContent: "flex-end" }}>

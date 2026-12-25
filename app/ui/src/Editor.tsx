@@ -436,9 +436,7 @@ export default function Editor({
     await switchTo(start, true);
   }
 
-  const local =
-    project.profile.local_only || (project.profile.translate.backend === "llama-server" && !plan?.review);
-  const goesTo = [...new Set([project.profile.translate.backend === "llama-server" ? null : plan?.translate, plan?.review])];
+  const local = project.profile.local_only || project.profile.translate.backend === "llama-server";
   return (
     <>
       <div className="topbar">
@@ -450,7 +448,7 @@ export default function Editor({
           className={`badge ${local ? "local" : "remote"}`}
           title={plan?.sends_images ? "Text and page pictures are sent for translation" : undefined}
         >
-          {local ? "Stays on this computer" : `Text goes to ${goesTo.filter(Boolean).join(" and ") || project.profile.translate.backend}`}
+          {local ? "Stays on this computer" : `Text goes to ${plan?.translate ?? project.profile.translate.backend}`}
         </span>
         <button className="link" onClick={() => setDialog("profile")}>
           {project.profile.name}

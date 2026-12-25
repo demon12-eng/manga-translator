@@ -43,7 +43,6 @@ export default function NovelEditor({
   const [side, setSide] = useState<"glossary" | "story" | null>(null);
   /** The paragraph a suggestion is about. */
   const [marked, setMarked] = useState<number | null>(null);
-  const [review, setReview] = useState<string | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
   const stopAll = useRef(false);
   const chapterRef = useRef(chapterId);
@@ -69,10 +68,7 @@ export default function NovelEditor({
     api.languages().then(setLangs).catch(fail);
     api
       .plan(profile)
-      .then((p) => {
-        setMissing(p.missing.filter((m) => m === profile.translate.model || m.startsWith("llama-server")));
-        setReview(p.review);
-      })
+      .then((p) => setMissing(p.missing.filter((m) => m === profile.translate.model || m.startsWith("llama-server"))))
       .catch(fail);
   }, [profile]);
   useEffect(() => {
@@ -226,8 +222,7 @@ export default function NovelEditor({
   const chapter = chapters.find((c) => c.id === chapterId) ?? null;
   const done = chapters.reduce((a, c) => a + c.done, 0);
   const total = chapters.reduce((a, c) => a + c.texts, 0);
-  const local = profile.local_only || (profile.translate.backend === "llama-server" && !review);
-  const goesTo = [profile.translate.backend === "llama-server" ? null : profile.translate.backend, review];
+  const local = profile.local_only || profile.translate.backend === "llama-server";
   return (
     <>
       <div className="topbar">
@@ -236,7 +231,7 @@ export default function NovelEditor({
         </button>
         <strong title={project.name}>{project.name}</strong>
         <span className={`badge ${local ? "local" : "remote"}`}>
-          {local ? "Stays on this computer" : `Text goes to ${goesTo.filter(Boolean).join(" and ")}`}
+          {local ? "Stays on this computer" : `Text goes to ${profile.translate.backend}`}
         </span>
         <button className="link" onClick={() => setDialog("profile")}>
           {profile.name}

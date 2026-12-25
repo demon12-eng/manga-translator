@@ -34,6 +34,12 @@ pub struct Character {
     /// Who they are, in a few words.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub about: String,
+    /// How a model says they talk. `voice`, which the user writes, goes first.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub speech: String,
+    /// The word in the text or the synopsis that proves a drafted gender.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proof: String,
     /// Which of "name", "gender" and "about" a model filled in and the user
     /// has not touched.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -43,6 +49,11 @@ pub struct Character {
 impl Character {
     pub fn is_drafted(&self, field: &str) -> bool {
         self.drafted.iter().any(|f| f == field)
+    }
+
+    /// The user chose the gender, or a word in the text proves it.
+    pub fn is_settled(&self) -> bool {
+        !self.gender.trim().is_empty() && (!self.is_drafted("gender") || !self.proof.is_empty())
     }
 
     /// Gender, who they are and how they talk, for a prompt.
@@ -115,10 +126,12 @@ pub struct Prompts {
     pub suggest: String,
     pub novel_system: String,
     pub novel_user: String,
-    /// Story check: drafting the notes, and the second translation.
+    /// Story check, in the order they are used.
     pub story_notes: String,
-    pub story_check_system: String,
-    pub story_check_user: String,
+    pub story_gender: String,
+    pub story_choose: String,
+    pub story_judge: String,
+    pub story_fix: String,
 }
 
 impl Prompts {
@@ -134,9 +147,11 @@ impl Prompts {
             suggest: get("suggest-terms.user.md", include_str!("../../../prompts/suggest-terms.user.md")),
             novel_system: get("novel.system.md", include_str!("../../../prompts/novel.system.md")),
             novel_user: get("novel.user.md", include_str!("../../../prompts/novel.user.md")),
-            story_notes: get("story-notes.user.md", include_str!("../../../prompts/story-notes.user.md")),
-            story_check_system: get("story-check.system.md", include_str!("../../../prompts/story-check.system.md")),
-            story_check_user: get("story-check.user.md", include_str!("../../../prompts/story-check.user.md")),
+            story_notes: get("story-notes.system.md", include_str!("../../../prompts/story-notes.system.md")),
+            story_gender: get("story-gender.system.md", include_str!("../../../prompts/story-gender.system.md")),
+            story_choose: get("story-choose.system.md", include_str!("../../../prompts/story-choose.system.md")),
+            story_judge: get("story-judge.system.md", include_str!("../../../prompts/story-judge.system.md")),
+            story_fix: get("story-fix.system.md", include_str!("../../../prompts/story-fix.system.md")),
         }
     }
 
@@ -204,7 +219,7 @@ pub fn language_name(code: &str) -> &str {
 }
 
 /// The prompt's rule on forms of address, for the source language.
-pub fn honorifics_rule(source: &str, keep: bool) -> &'static str {
+fn honorifics_rule(source: &str, keep: bool) -> &'static str {
     match (source.split('-').next().unwrap_or_default(), keep) {
         ("ja", true) => "Keep Japanese honorifics such as -san, -kun and senpai.",
         ("ja", false) => "Do not keep Japanese honorifics; express the relationship in natural wording.",
@@ -237,7 +252,7 @@ fn still_in_source(source: &str, target: &str, s: &str) -> bool {
 }
 
 /// Cleans one translated line; `None` if it is empty or still in the source language.
-pub fn accept(req: &TranslateRequest, s: &str) -> Option<String> {
+fn accept(req: &TranslateRequest, s: &str) -> Option<String> {
     if req.prose {
         // Book dialogue keeps its quotation marks.
         let s = s.trim();
@@ -457,6 +472,7 @@ impl LlmTranslator {
             max_tokens: (line.text.chars().count() as u32 * 4 + 64).min(1024),
             temperature: Some(0.0),
             stop: vec!["<|plamo:tag|>".into(), "<|plamo:bos|>".into()],
+            ..Default::default()
         };
         match self.chat.complete(&chat).await {
             Ok(r) => {

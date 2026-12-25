@@ -694,6 +694,47 @@ textarea.para-tgt.edited {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.suggestion .others {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.suggestion .others button {
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cast {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+.cast .who {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cast .about {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.cast .who button {
+  padding: 3px 10px;
+}
+.cast .who button.on {
+  border-color: var(--accent);
+  background: #2a2023;
+}
+.cast summary {
+  cursor: pointer;
+}
 details.notes {
   border: 1px solid var(--line);
   border-radius: 8px;

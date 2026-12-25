@@ -186,17 +186,15 @@ impl Translate {
 }
 
 /// The second model of the optional story check. Whether the check runs at
-/// all is the app's setting, not the profile's.
+/// all is the app's setting, not the profile's. It needs a llama.cpp server on
+/// this computer: the bundled one, or one the user runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Review {
     pub backend: TranslateBackend,
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_key_ref: Option<String>,
-    pub temperature: f32,
     pub use_gpu: bool,
     pub context_tokens: u32,
 }
@@ -207,8 +205,6 @@ impl Default for Review {
             backend: TranslateBackend::LlamaServer,
             model: "gemma-4-12b-it-qat-q4_0".into(),
             base_url: None,
-            api_key_ref: None,
-            temperature: 0.2,
             use_gpu: true,
             context_tokens: 8192,
         }
@@ -336,11 +332,10 @@ impl Profile {
             backend: r.backend,
             model: r.model,
             base_url: r.base_url,
-            api_key_ref: r.api_key_ref,
             prompt_style: Some(PromptStyle::Json),
-            temperature: r.temperature,
             use_gpu: r.use_gpu,
-            context_tokens: r.context_tokens,
+            // The requests are cut to fit this much.
+            context_tokens: r.context_tokens.max(8192),
             ..Default::default()
         };
         Self { translate, ..self.clone() }
@@ -362,13 +357,12 @@ impl Profile {
                 "Local-only mode is on, but translation is set to {h}. Turn local-only off or choose a local backend."
             );
         }
-        if let Some(h) = self.for_review().translate.remote_host().context("Story check")? {
-            ensure!(
-                !self.local_only,
-                "Local-only mode is on, but the story check is set to {h}. Turn local-only off or choose a local model."
-            );
-        }
-        for r in [&self.translate.api_key_ref, &self.review.api_key_ref].into_iter().flatten() {
+        ensure!(
+            matches!(self.review.backend, TranslateBackend::LlamaServer | TranslateBackend::OpenaiCompat)
+                && self.for_review().translate.remote_host().context("Story check")?.is_none(),
+            "The story check runs on this computer only: choose the built-in server, or a llama.cpp server on this computer."
+        );
+        if let Some(r) = &self.translate.api_key_ref {
             // The value itself is not repeated, in case it is a key.
             ensure!(
                 secrets::is_reference(r),
@@ -490,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn the_story_check_follows_the_same_rules_as_translation() {
+    fn the_story_check_runs_on_this_computer_only() {
         // A profile from before the check existed.
         let old = Profile::default().to_toml();
         let old = &old[..old.find("[review]").unwrap()];
@@ -502,12 +496,14 @@ mod tests {
         p.review.base_url = Some("http://127.0.0.1:1234/v1".into());
         assert!(p.validate().is_ok());
         assert_eq!(Profile::parse(&p.to_toml()).unwrap(), p);
-        p.review.base_url = Some("https://example.com/v1".into());
-        assert!(p.validate().unwrap_err().to_string().contains("example.com"));
         p.local_only = false;
-        assert!(p.validate().is_ok());
-        p.review.api_key_ref = Some("sk-secret-value".into());
-        assert!(!p.validate().unwrap_err().to_string().contains("sk-secret"));
+        p.review.base_url = Some("https://example.com/v1".into());
+        assert!(p.validate().unwrap_err().to_string().contains("this computer only"));
+        p.review = Review { backend: TranslateBackend::Anthropic, ..Default::default() };
+        assert!(p.validate().unwrap_err().to_string().contains("this computer only"));
+        // From a test build, with settings that are gone.
+        let early = format!("{old}\n[review]\nmodel = \"m\"\ntemperature = 0.2\napi_key_ref = \"keychain:a/b\"\n");
+        assert_eq!(Profile::parse(&early).unwrap().review.model, "m");
     }
 
     #[test]

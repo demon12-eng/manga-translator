@@ -236,17 +236,12 @@ export default function ProfileForm({
       <h3 className="span" style={{ marginTop: 8 }}>
         Story check (optional)
       </h3>
-      <span className="muted" title="The second model that reads the text on its own. Whether the check runs is chosen in Settings.">
+      <span className="muted" title="The second model that looks for the wrong person. Whether the check runs is chosen in Settings.">
         Service
       </span>
       <select value={r.backend} onChange={(e) => set("review", { backend: e.target.value as Profile["review"]["backend"] })}>
-        {Object.entries(BACKENDS)
-          .filter(([v]) => v === "llama-server" || v === "openai-compat" || v === r.backend)
-          .map(([v, n]) => (
-            <option key={v} value={v}>
-              {n}
-            </option>
-          ))}
+        <option value="llama-server">{BACKENDS["llama-server"]}</option>
+        <option value="openai-compat">Your own llama.cpp server on this computer</option>
       </select>
       <span className="muted">Model</span>
       {r.backend === "llama-server" ? (
@@ -289,16 +284,9 @@ export default function ProfileForm({
           <span className="muted">Server address</span>
           <input
             type="text"
-            placeholder="http://127.0.0.1:11434/v1"
+            placeholder="http://127.0.0.1:8080/v1"
             value={r.base_url ?? ""}
             onChange={(e) => set("review", { base_url: e.target.value || null })}
-          />
-          <span className="muted">API key</span>
-          <input
-            type="text"
-            placeholder="keychain:manga-translator/name (blank for none)"
-            value={r.api_key_ref ?? ""}
-            onChange={(e) => set("review", { api_key_ref: e.target.value || null })}
           />
         </>
       )}

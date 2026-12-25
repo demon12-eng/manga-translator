@@ -17,6 +17,9 @@ pub enum BackendError {
     BadReply(String),
     #[error("The model declined this request: {0}")]
     Refused(String),
+    /// The server lacks something the request cannot do without.
+    #[error("This server cannot run the story check, which needs {0}. Use the built-in server or a llama.cpp server on this computer.")]
+    Unsupported(String),
     #[error("Cancelled")]
     Cancelled,
     #[error("{0}")]
@@ -26,7 +29,7 @@ pub enum BackendError {
 impl BackendError {
     /// Errors that make every further page fail the same way.
     pub fn is_fatal(&self) -> bool {
-        matches!(self, Self::Auth(_) | Self::Blocked(_) | Self::Cancelled)
+        matches!(self, Self::Auth(_) | Self::Blocked(_) | Self::Unsupported(_) | Self::Cancelled)
     }
 
     pub fn is_retryable(&self) -> bool {

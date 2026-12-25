@@ -53,6 +53,32 @@ pub struct ChatRequest {
     pub max_tokens: u32,
     pub temperature: Option<f32>,
     pub stop: Vec<String>,
+    // The fields below go to a llama.cpp server on this computer only. A
+    // server that cannot take the first two gives `Unsupported`.
+    /// GBNF grammar the reply must follow.
+    pub grammar: Option<String>,
+    /// How many alternatives to report for each token; 0 for none.
+    pub top_logprobs: u32,
+    /// Answer at once, for models that would think first.
+    pub no_thinking: bool,
+}
+
+/// A reply with what the request asked to know about it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reply {
+    pub text: String,
+    /// It stopped at the length limit.
+    pub cut: bool,
+    /// Empty unless `top_logprobs` was set.
+    pub tokens: Vec<Token>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Token {
+    /// A token can end in the middle of a character.
+    pub bytes: Vec<u8>,
+    /// The likeliest tokens at this place, with their log probabilities.
+    pub top: Vec<(String, f32)>,
 }
 
 /// One request and its reply, for the project's log. Headers are never part of
@@ -71,6 +97,14 @@ pub type ExchangeLog = Arc<dyn Fn(Exchange) + Send + Sync>;
 pub trait Chat: Send + Sync {
     fn egress(&self) -> Egress;
     async fn complete(&self, req: &ChatRequest) -> Result<String>;
+    /// Like `complete`, but a reply cut off at the length limit is not an
+    /// error, and the tokens come with it.
+    async fn reply(&self, req: &ChatRequest) -> Result<Reply> {
+        if req.grammar.is_some() || req.top_logprobs > 0 {
+            return Err(BackendError::Unsupported("a grammar and token probabilities".into()));
+        }
+        Ok(Reply { text: self.complete(req).await?, ..Default::default() })
+    }
 }
 
 /// What every client needs to send a request.
@@ -112,7 +146,8 @@ impl Wire {
         };
         let text = self.mask(&text);
         if let Some(log) = &self.log {
-            log(Exchange { url: url.to_string(), request: without_images(body), status, response: text.clone() });
+            let response = if body.get("logprobs").is_some() { without_logprobs(&text) } else { text.clone() };
+            log(Exchange { url: url.to_string(), request: without_images(body), status, response });
         }
         let host = host_label(url);
         match status {
@@ -172,6 +207,17 @@ fn without_images(v: &Value) -> Value {
     }
 }
 
+/// Token probabilities take a hundred times the room of the reply itself.
+fn without_logprobs(s: &str) -> String {
+    let Ok(mut v) = serde_json::from_str::<Value>(s) else { return s.to_string() };
+    for c in v.get_mut("choices").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(c) = c.as_object_mut() {
+            c.remove("logprobs");
+        }
+    }
+    v.to_string()
+}
+
 fn join(base: &str, path: &str) -> Result<Url> {
     let base = base.trim().trim_end_matches('/');
     // People paste both `http://host` and `http://host/v1`.
@@ -198,6 +244,24 @@ impl OpenAiCompat {
     }
 }
 
+/// The tokens of a reply, or `None` if any of them came without probabilities.
+fn tokens(choice: &Value) -> Option<Vec<Token>> {
+    let list = choice["logprobs"]["content"].as_array().filter(|a| !a.is_empty())?;
+    list.iter()
+        .map(|t| {
+            let text = t["token"].as_str()?;
+            let bytes: Option<Vec<u8>> =
+                t["bytes"].as_array().and_then(|b| b.iter().map(|x| x.as_u64().and_then(|x| u8::try_from(x).ok())).collect());
+            let top = t["top_logprobs"]
+                .as_array()?
+                .iter()
+                .filter_map(|y| Some((y["token"].as_str()?.to_string(), y["logprob"].as_f64()? as f32)))
+                .collect();
+            Some(Token { bytes: bytes.unwrap_or_else(|| text.as_bytes().to_vec()), top })
+        })
+        .collect()
+}
+
 #[async_trait]
 impl Chat for OpenAiCompat {
     fn egress(&self) -> Egress {
@@ -205,6 +269,15 @@ impl Chat for OpenAiCompat {
     }
 
     async fn complete(&self, req: &ChatRequest) -> Result<String> {
+        let r = self.reply(req).await?;
+        if r.cut { Err(BackendError::BadReply("the reply was cut off at the length limit".into())) } else { Ok(r.text) }
+    }
+
+    async fn reply(&self, req: &ChatRequest) -> Result<Reply> {
+        let special = req.grammar.is_some() || req.top_logprobs > 0;
+        if special && !is_loopback(&self.url) {
+            return Err(BackendError::Unsupported("a server on this computer".into()));
+        }
         let mut msgs = Vec::new();
         if let Some(s) = &req.system {
             msgs.push(json!({"role": "system", "content": s}));
@@ -234,6 +307,16 @@ impl Chat for OpenAiCompat {
             // so that a looping model stops.
             o.insert("max_tokens".into(), json!(req.max_tokens));
             o.insert("cache_prompt".into(), json!(true));
+            if req.no_thinking {
+                o.insert("chat_template_kwargs".into(), json!({"enable_thinking": false}));
+            }
+        }
+        if let Some(g) = &req.grammar {
+            o.insert("grammar".into(), json!(g));
+        }
+        if req.top_logprobs > 0 {
+            o.insert("logprobs".into(), json!(true));
+            o.insert("top_logprobs".into(), json!(req.top_logprobs));
         }
         if let Some(s) = &req.schema {
             o.insert(
@@ -245,10 +328,16 @@ impl Chat for OpenAiCompat {
         let headers: Vec<(&str, &str)> = auth.iter().map(|a| ("authorization", a.as_str())).collect();
         let v = loop {
             match self.wire.send(&self.url, &headers, &body).await {
+                // These are never dropped: the reply would mean something else.
+                Err(BackendError::Http { status: 400 | 404 | 422 | 501, body: msg, .. })
+                    if special && ["grammar", "logprob", "sampl"].iter().any(|w| msg.to_lowercase().contains(w)) =>
+                {
+                    return Err(BackendError::Unsupported(format!("a grammar and token probabilities (it said: {msg})")));
+                }
                 // Not every compatible server takes every field: drop the one it names.
                 Err(BackendError::Http { status: 400 | 404 | 422, body: msg, host }) => {
                     let o = body.as_object_mut().unwrap();
-                    let field = ["temperature", "response_format", "cache_prompt", "stop"]
+                    let field = ["temperature", "response_format", "cache_prompt", "stop", "chat_template_kwargs"]
                         .into_iter()
                         .find(|f| o.contains_key(*f) && (msg.contains(f) || (*f == "response_format" && msg.contains("schema"))));
                     match field {
@@ -263,13 +352,12 @@ impl Chat for OpenAiCompat {
         if let Some(r) = c["message"]["refusal"].as_str() {
             return Err(BackendError::Refused(r.into()));
         }
-        if c["finish_reason"] == "length" {
-            return Err(BackendError::BadReply("the reply was cut off at the length limit".into()));
-        }
-        c["message"]["content"]
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| BackendError::BadReply("the reply has no text".into()))
+        let tokens = match req.top_logprobs {
+            0 => Vec::new(),
+            _ => tokens(c).ok_or_else(|| BackendError::Unsupported("token probabilities".into()))?,
+        };
+        let text = c["message"]["content"].as_str().ok_or_else(|| BackendError::BadReply("the reply has no text".into()))?;
+        Ok(Reply { text: text.into(), cut: c["finish_reason"] == "length", tokens })
     }
 }
 

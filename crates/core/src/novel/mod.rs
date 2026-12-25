@@ -416,10 +416,6 @@ impl StoryProject for Novel {
         true
     }
 
-    fn terms(&self) -> Result<Vec<Term>> {
-        self.glossary()
-    }
-
     fn people(&self) -> Result<Vec<Character>> {
         self.characters()
     }
@@ -436,6 +432,8 @@ impl StoryProject for Novel {
             .map(|c| Character {
                 gender: String::new(),
                 about: String::new(),
+                speech: String::new(),
+                proof: String::new(),
                 drafted: if c.is_drafted("name") { vec!["name".into()] } else { Vec::new() },
                 ..c.clone()
             })

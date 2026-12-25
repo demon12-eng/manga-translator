@@ -488,8 +488,6 @@ async fn retranslate(app: State<'_, App>, page: i64, region: i64) -> Res<String>
 struct Plan {
     /// "This computer" or the host text is sent to.
     translate: String,
-    /// The host the story check sends text to, if it is not this computer.
-    review: Option<String>,
     sends_images: bool,
     missing: Vec<String>,
 }
@@ -500,7 +498,6 @@ fn plan(app: State<App>, profile: Profile) -> Res<Plan> {
     Ok(Plan {
         sends_images: host.is_some() && profile.translate.include_page_image,
         translate: host.unwrap_or_else(|| "This computer".into()),
-        review: profile.for_review().translate.remote_host().map_err(chain)?,
         missing: app.engine.missing(&profile).map_err(chain)?,
     })
 }
@@ -825,6 +822,16 @@ fn set_story_notes(app: State<App>, summary: String, synopsis: String) -> Res<No
     p.notes().map_err(chain)
 }
 
+/// Saves whether characters are women or men, by their names in the original.
+/// Suggestions that depend on it follow at once where the model has said
+/// enough already.
+#[tauri::command]
+async fn settle_people(app: State<'_, App>, who: Vec<(String, String)>) -> Res<()> {
+    let p = story_project(&app)?;
+    p.settle(&who).map_err(chain)?;
+    app.engine.refresh_story(&*p).await.map_err(chain)
+}
+
 #[derive(Deserialize)]
 struct StoryRequest {
     #[serde(default)]
@@ -842,7 +849,7 @@ async fn check_story(handle: AppHandle, app: State<'_, App>, req: StoryRequest) 
     let on = move |e: StoryEvent| {
         let _ = handle.emit("story", e);
     };
-    let opt = StoryOptions { units: req.units, again: req.again, notes_only: req.notes_only, judge: None };
+    let opt = StoryOptions { units: req.units, again: req.again, notes_only: req.notes_only };
     app.engine.check_story(&*p, opt, &on, j.1.clone()).await.map_err(chain)
 }
 
@@ -1137,6 +1144,7 @@ pub fn run() {
             set_app_settings,
             story_state,
             set_story_notes,
+            settle_people,
             check_story,
             story_suggestions,
             use_suggestions,

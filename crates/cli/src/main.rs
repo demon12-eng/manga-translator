@@ -17,7 +17,7 @@ use mt_core::{
     runner::Status,
     novel::Novel,
     story::{StoryEvent, StoryOptions, StoryProject},
-    Engine, Event, Profile, ProfileStore, Project, RunOptions, Stage, Term,
+    Character, Engine, Event, Profile, ProfileStore, Project, RunOptions, Stage, Term,
 };
 use mt_models::{home_dir, Kind};
 use tokio_util::sync::CancellationToken;
@@ -105,6 +105,10 @@ enum Cmd {
         /// Page numbers such as 1-5,8; in a novel, chapter numbers.
         #[arg(long)]
         pages: Option<String>,
+        /// Say who is a woman or a man, such as `Reiko=she` or `健=he`; also
+        /// `unknown`. Can be given more than once.
+        #[arg(long, value_name = "NAME=she|he|unknown")]
+        who: Vec<String>,
         /// Also check pages that have not changed since they were checked.
         #[arg(long)]
         again: bool,
@@ -322,12 +326,15 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             print_review(&p)?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Story { project, notes, pages, again, yes } => {
+        Cmd::Story { project, notes, pages, who, again, yes } => {
             let p: Box<dyn StoryProject> =
                 if Novel::is_novel(&project) { Box::new(Novel::open(&project)?) } else { Box::new(Project::open(&project)?) };
+            if !who.is_empty() {
+                p.settle(&genders(&p.people()?, &who)?)?;
+            }
             let numbers: Vec<(i64, i64)> = p.units()?.iter().map(|u| (u.label, u.id)).collect();
             let units = pages.map(|s| pick(&numbers, &s)).transpose()?;
-            story(&engine, &*p, StoryOptions { units, again, notes_only: notes, judge: None }, yes, cancel).await
+            story(&engine, &*p, StoryOptions { units, again, notes_only: notes }, yes, cancel).await
         }
         Cmd::Glossary { project, cmd } => {
             let p = Project::open(&project)?;
@@ -395,6 +402,27 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
     }
 }
 
+/// Reads `NAME=she|he|unknown`; the name can be the original or the translated one.
+fn genders(people: &[Character], who: &[String]) -> Result<Vec<(String, String)>> {
+    who.iter()
+        .map(|w| {
+            let (name, gender) = w.split_once('=').context("Write it as NAME=she, NAME=he or NAME=unknown.")?;
+            let gender = match gender.trim().to_lowercase().as_str() {
+                "she" => "woman",
+                "he" => "man",
+                "unknown" => "unknown",
+                _ => bail!("`{gender}` is not she, he or unknown."),
+            };
+            let name = name.trim();
+            let c = people
+                .iter()
+                .find(|c| c.source_name == name || c.target_name.eq_ignore_ascii_case(name))
+                .with_context(|| format!("Nobody in the story notes is called `{name}`."))?;
+            Ok((c.source_name.clone(), gender.into()))
+        })
+        .collect()
+}
+
 async fn story(
     engine: &Engine,
     p: &dyn StoryProject,
@@ -410,7 +438,7 @@ async fn story(
     let notes_only = opt.notes_only;
     let (part, place) = if p.is_prose() { ("parts", "Chapter") } else { ("pages", "Page") };
     let on = |e: StoryEvent| match e {
-        StoryEvent::Notes { place } => eprintln!("Reading the story on {place}"),
+        StoryEvent::Notes { place, done, total } => eprintln!("Reading the story on {place}: {}/{total}", done + 1),
         StoryEvent::Started { total, place } => eprintln!("Checking {total} {part} on {place}"),
         StoryEvent::UnitDone { done, total, error, .. } => {
             eprintln!("{done}/{total}{}", if error.is_some() { " failed" } else { "" })
@@ -423,7 +451,11 @@ async fn story(
     if notes_only || s.drafted {
         println!("Story: {}", p.notes()?.summary);
         for c in p.people()? {
-            let mark = if c.drafted.is_empty() { "" } else { "  [drafted]" };
+            let mark = match (c.is_settled(), c.proof.as_str()) {
+                (false, _) => "  [a guess: settle it with --who]".to_string(),
+                (true, "") => String::new(),
+                (true, proof) => format!("  [proven by {proof}]"),
+            };
             println!("  {} = {}  {}{mark}", c.source_name, c.target_name, c.details());
         }
         println!();
@@ -436,9 +468,12 @@ async fn story(
         println!("{place} {}, line {}: {}", x.label, x.number, x.source);
         println!("  now:       {}", x.now);
         println!("  suggested: {}{}", x.suggested, if x.recommended { "  [recommended]" } else { "" });
+        for o in &x.others {
+            println!("  or:        {o}");
+        }
         println!("  why:       {}", x.reason);
-        if !x.speaker.is_empty() || !x.about.is_empty() {
-            println!("  speaker:   {}; about: {}", x.speaker, x.about);
+        if !x.speaker.is_empty() {
+            println!("  speaker:   {}, to {}", x.speaker, x.listener);
         }
     }
     println!("{} suggestions. {} {part} checked in this run.", v.len(), s.checked);
