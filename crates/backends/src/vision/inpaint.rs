@@ -47,10 +47,27 @@ pub fn dilate(m: &GrayImage, r: u32) -> GrayImage {
 /// The background colour around the lettering in `b`, if it is plain enough
 /// for a flat fill. `m` is the dilated mask.
 pub fn plain_background(page: &RgbImage, m: &GrayImage, b: Rect) -> Option<Rgb<u8>> {
+    plain(page, m, b, |_, _| true)
+}
+
+/// The same, going only by a narrow band around the lettering. A box around
+/// text in a bubble often takes in the outline and the art behind it, though
+/// the bubble itself is plain.
+pub fn plain_around(page: &RgbImage, m: &GrayImage, b: Rect) -> Option<Rgb<u8>> {
+    let band = band(m, b, 5);
+    plain(page, m, b, |x, y| band.get_pixel(x - b[0], y - b[1])[0] > 0)
+}
+
+/// The mask in `b`, grown by `r` pixels.
+fn band(m: &GrayImage, b: Rect, r: u32) -> GrayImage {
+    dilate(&imageops::crop_imm(m, b[0], b[1], b[2] - b[0], b[3] - b[1]).to_image(), r)
+}
+
+fn plain(page: &RgbImage, m: &GrayImage, b: Rect, counts: impl Fn(u32, u32) -> bool) -> Option<Rgb<u8>> {
     let mut hist: [Vec<u8>; 3] = Default::default();
     for y in b[1]..b[3] {
         for x in b[0]..b[2] {
-            if m.get_pixel(x, y)[0] == 0 {
+            if m.get_pixel(x, y)[0] == 0 && counts(x, y) {
                 let p = page.get_pixel(x, y);
                 (0..3).for_each(|c| hist[c].push(p[c]));
             }
@@ -76,7 +93,18 @@ pub fn plain_background(page: &RgbImage, m: &GrayImage, b: Rect) -> Option<Rgb<u
 /// background is lettering too, so strokes the model missed are added to the
 /// mask. Shapes that reach the edge of the box are left alone, and so is
 /// everything on the far side of a bubble's outline, such as screentone dots.
-pub fn add_missed_strokes(page: &RgbImage, m: &mut GrayImage, b: Rect, bg: Rgb<u8>) {
+/// An outline that only the mask's margin covers is taken out of the mask;
+/// `core` is the mask without that margin. With `within`, only marks that
+/// close to the known lettering count: a bubble may fade into loose dots.
+pub fn add_missed_strokes(
+    page: &RgbImage,
+    m: &mut GrayImage,
+    core: &GrayImage,
+    b: Rect,
+    bg: Rgb<u8>,
+    within: Option<u32>,
+) {
+    let close = within.map(|r| band(m, b, r));
     let (w, h) = ((b[2] - b[0]) as usize, (b[3] - b[1]) as usize);
     let at = |i: usize| (b[0] + (i % w) as u32, b[1] + (i / w) as u32);
     let ink: Vec<bool> = (0..w * h)
@@ -133,10 +161,16 @@ pub fn add_missed_strokes(page: &RgbImage, m: &mut GrayImage, b: Rect, bg: Rgb<u
                 }
             }
         }
-        if touches && !edge {
+        let close = close.as_ref().is_none_or(|c| shape.iter().any(|i| c.get_pixel((i % w) as u32, (i / w) as u32)[0] > 0));
+        if touches && !edge && close {
             for i in shape {
                 let (x, y) = at(i);
                 m.put_pixel(x, y, Luma([255]));
+            }
+        } else if edge && !shape.iter().any(|i| core.get_pixel(at(*i).0, at(*i).1)[0] > 0) {
+            for i in shape {
+                let (x, y) = at(i);
+                m.put_pixel(x, y, Luma([0]));
             }
         }
     }
@@ -242,7 +276,7 @@ mod tests {
         let mut m = GrayImage::new(60, 60);
         let b = [0, 0, 60, 60];
         let bg = plain_background(&p, &m, b).expect("plain");
-        add_missed_strokes(&p, &mut m, b, bg);
+        add_missed_strokes(&p, &mut m, &GrayImage::new(60, 60), b, bg, None);
         flat_fill(&mut p, &dilate(&m, 1), b, bg);
         assert_eq!(p.get_pixel(30, 30)[0], 250);
         assert_eq!(p.get_pixel(0, 30)[0], 0);
@@ -259,14 +293,42 @@ mod tests {
         }
         let mut m = GrayImage::new(80, 80);
         (28..50).for_each(|x| (43..48).for_each(|y| m.put_pixel(x, y, Luma([255]))));
-        add_missed_strokes(&p, &mut m, [0, 0, 80, 80], Rgb([255; 3]));
+        let core = m.clone();
+        add_missed_strokes(&p, &mut m, &core, [0, 0, 80, 80], Rgb([255; 3]), None);
         assert_eq!(m.get_pixel(60, 60)[0], 255, "a missed stroke inside is found");
         assert_eq!(m.get_pixel(8, 8)[0], 0, "a dot outside is not");
+    }
+
+    #[test]
+    fn a_plain_bubble_in_a_box_full_of_art_is_plain() {
+        // Black art, a white bubble with an outline, one letter close to the
+        // outline, and a dash the model missed.
+        let mut p = RgbImage::from_fn(100, 100, |x, _| if x < 20 || x == 29 { Rgb([0; 3]) } else { Rgb([255; 3]) });
+        let mut core = GrayImage::new(100, 100);
+        for (x, y) in (33..50).flat_map(|x| (20..40).map(move |y| (x, y))) {
+            p.put_pixel(x, y, Rgb([0; 3]));
+            core.put_pixel(x, y, Luma([255]));
+        }
+        (40..80).for_each(|y| p.put_pixel(60, y, Rgb([0; 3])));
+        p.put_pixel(85, 30, Rgb([0; 3])); // a dot of shading
+        let mut m = dilate(&core, 4);
+        let b = [0, 0, 100, 100];
+        assert!(plain_background(&p, &m, b).is_none());
+        let bg = plain_around(&p, &m, b).expect("plain around the letter");
+        assert_eq!(bg, Rgb([255; 3]));
+        add_missed_strokes(&p, &mut m, &core, b, bg, Some(8));
+        flat_fill(&mut p, &m, b, bg);
+        assert_eq!(p.get_pixel(40, 30)[0], 255, "the letter is gone");
+        assert_eq!(p.get_pixel(60, 65)[0], 255, "and the dash");
+        assert_eq!(p.get_pixel(85, 30)[0], 0, "but not the shading");
+        assert_eq!(p.get_pixel(29, 30)[0], 0, "the art keeps its edge");
     }
 
     #[test]
     fn screentone_is_not_plain() {
         let p = RgbImage::from_fn(60, 60, |x, y| if (x + y) % 3 == 0 { Rgb([60; 3]) } else { Rgb([255; 3]) });
         assert!(plain_background(&p, &GrayImage::new(60, 60), [0, 0, 60, 60]).is_none());
+        let letter = GrayImage::from_fn(60, 60, |x, y| Luma([if x.abs_diff(30) < 5 && y.abs_diff(30) < 5 { 255 } else { 0 }]));
+        assert!(plain_around(&p, &letter, [0, 0, 60, 60]).is_none());
     }
 }

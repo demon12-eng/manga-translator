@@ -293,13 +293,18 @@ pub fn inpaint<'a>(
     for r in &targets {
         take_marks(&full, &mut mask, rect(&r.bbox, reach(r), w, h));
     }
-    let mut mask = fill::dilate(&mask, grow);
+    let core = mask;
+    let mut mask = fill::dilate(&core, grow);
     for r in &targets {
         let b = rect(&r.bbox, reach(r), w, h);
-        match fill::plain_background(&img, &mask, b) {
-            Some(bg) => {
+        // Free text may lie on art, so there the whole box must be plain.
+        let bg = fill::plain_background(&img, &mask, b)
+            .map(|c| (c, None))
+            .or_else(|| r.bubble.and_then(|_| fill::plain_around(&img, &mask, b)).map(|c| (c, Some(8))));
+        match bg {
+            Some((bg, within)) => {
                 if !page.mask_edited {
-                    fill::add_missed_strokes(&img, &mut mask, b, bg);
+                    fill::add_missed_strokes(&img, &mut mask, &core, b, bg, within);
                 }
                 fill::flat_fill(&mut img, &mask, b, bg);
             }

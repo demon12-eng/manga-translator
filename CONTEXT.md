@@ -163,6 +163,12 @@ for llama.cpp).
   re-translated) by it.
 - **Not in v1:** cloud OCR cloud OCR and
   inpainting, Gemma 4 31B and Index-Translate in the registry (not yet checked).
+- **Cleaning without translating** (0.1.5) is a switch in the profile
+  (`translate.enabled`), on by default and offered for each new project. Text
+  is still read, since only boxes with text in them are erased.
+- **Plain bubbles** are judged by a band around the letters, not the whole box
+  (0.1.5): the box often holds outline and art, and LaMa left ghosts of the
+  letters. Checked on two chapters: 38 of 216 boxes changed, all for the better.
 - **Data folder.** `~/.manga-translator` (override with `MTL_HOME`): models,
   profiles, prompt overrides, extra fonts, keys file only if chosen.
 

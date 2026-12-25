@@ -242,7 +242,7 @@ function Details({
       </div>
       {!r.skip && (r.style.place ?? r.frame) && (
         <span className="small muted">
-          On the translated page, drag the box to move the text and pull its corners to give it more or less room.{" "}
+          On this page, drag the box to move the text and pull its corners to give it more or less room.{" "}
           {s.place && (
             <button className="link small" onClick={() => onStyle({ place: null })}>
               Back to automatic

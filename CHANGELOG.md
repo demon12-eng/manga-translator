@@ -15,6 +15,9 @@
   text, and pull its corners to give the text more or less room. The text to
   read and erase stays where it was; to change that, use the **Original** page.
   **Back to automatic** undoes it for one line.
+- Cleaner bubbles: where a bubble's outline or the art behind it reached into
+  the box around the text, bits of the original letters could stay behind.
+  Pages are cleaned again with **Translate all**, or when you edit them.
 - Fixed: after a box had been moved, the page was no longer lettered again, so
   a new text size, font or colour seemed to do nothing. Every edit now shows
   at once.

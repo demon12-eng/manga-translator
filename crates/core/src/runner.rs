@@ -36,10 +36,11 @@ use crate::{
 /// - Detect 2: columns of one block of text are joined.
 /// - OCR 2: long lines are read in pieces; kana lettered like dialogue is speech.
 /// - Inpaint 2: marks are erased whole or not at all.
+/// - Inpaint 3: a bubble is plain even if its box takes in outline and art.
 /// - Typeset 2: line breaks follow docs/LETTERING.md, sizes follow the original.
 /// - Typeset 3: only exclamations or huge lettering get the shout font.
 /// - Typeset 4: joined bubbles are shared out, not lettered over each other.
-const VERSIONS: [u32; 5] = [2, 2, 1, 2, 4];
+const VERSIONS: [u32; 5] = [2, 2, 1, 3, 4];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
