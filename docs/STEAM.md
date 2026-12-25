@@ -60,14 +60,17 @@ Supporter Pack: **Thursday 28 January 2027**, 12:00 PM US Central, shown to
 customers as "Coming Soon". The Supporter Pack's checklists are complete; it
 appears on the app's store page once its own page has passed review.
 
-Build 27584255 (0.1.3) is live on `default` and was run through Steam for 5
-minutes. On 21 December 2026 the app's store page, that build and the
+Build 27584255 (0.1.3) was run through Steam for 5 minutes. On 21 December 2026 the app's store page, that build and the
 Supporter Pack's store page were all submitted for review, with notes for the
 testers. Valve answers by e-mail and on the Steamworks Support site: store
 pages in about 3-5 business days, builds in up to 14. The pack shows on the
 app's store page once its own page is approved. Later builds can be uploaded
 during review: 27585239, the same 0.1.3 rebuilt without the Windows user name in
 its error-message paths, replaced 27584255 on `default` the same day.
+**27673366 (0.1.5) is live on `default` since 25 December 2026.**
+
+*Set Build Live Now* asks for confirmation in a browser dialog, so it has to be
+clicked in a normal browser.
 
 ## Uploading a build
 

@@ -191,12 +191,13 @@ for llama.cpp).
 - Steam: app 4994900 (a reused draft, now Free to Play), Windows depot
   4994901, Supporter Pack DLC 5937110 (US$2.99). Store page, trailer, depots,
   WebView2 install step (`scripts/steam/stage.ps1`) and release date
-  (28 Jan 2027) are set; it still needs reviews.
+  (28 Jan 2027) are set; 0.1.5 is live on `default`, in Valve's review.
   See `docs/STEAM.md` and `scripts/steam/app_build_4994900.vdf`.
 - Microsoft Store: the owner has a Partner Center account and a reserved app
   name. `scripts\msix.ps1` builds the MSIX (llama-server and PDFium bundled
   inside it under `runtimes\`); see `docs/MSIX.md`. Store name *Ori's Manga
-  Translator*, ID 9N5NH7LD0DCW, publisher *Orian Apps*; submission in draft.
+  Translator*, ID 9N5NH7LD0DCW, publisher *Orian Apps*; live since
+  2026-12-22 (0.1.3); 0.1.5 sent for certification on 2026-12-25.
 - The repository is public (since 2026-12-21). History was rewritten so every
   commit is by `demon12-eng` with the GitHub noreply email; commit as that.
 - App icon: a cat-eared girl drawn as SVG (`assets/icon/icon.svg`). Every size

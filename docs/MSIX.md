@@ -106,6 +106,9 @@ delete the certificate from *Manage computer certificates* → *Trusted People*.
    keeps models and settings in `%USERPROFILE%\.manga-translator` and API keys
    in Credential Manager, needs no administrator rights, installs no services
    or drivers, and collects no personal data (with the privacy policy link).
+   It asks again with every new package, now under *Submission options* in a
+   box of 500 characters; the `runFullTrust` warning on the package is only this
+   question.
 5. Store listing: description, screenshots (at least one, 1366 × 768 or
    larger), category (Books & reference or Productivity), age rating
    questionnaire, and a privacy policy URL: [PRIVACY.md](../PRIVACY.md), at
@@ -141,7 +144,10 @@ Certification Kit has not been run.
   <https://apps.microsoft.com/detail/9N5NH7LD0DCW>.
 - Listing update sent for certification on 2026-12-22, same package: the seven
   keywords above (the first listing had none) and "Built with PLaMo" in the
-  description. Once it is live, the public catalog's `SearchTitles` lists the
-  keywords.
+  description. Approved. The public catalog's `SearchTitles` lists the keywords.
+- Submission 3 (version 1.1.5.0, app 0.1.5) was sent for certification on
+  2026-12-25, with new release notes and a *Recent versions* list at the end of
+  the description. Update both with every release; the Store shows only the
+  latest version's notes.
 - No Arm64 package.
 - No GitHub Actions job for the MSIX; it is built locally.
