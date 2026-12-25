@@ -254,8 +254,12 @@ async fn create_project(
     profile: String,
     source: Option<String>,
     target: Option<String>,
+    translate: Option<bool>,
 ) -> Res<ProjectInfo> {
     let mut profile = app.profiles().find(&profile).map_err(chain)?;
+    if let Some(t) = translate {
+        profile.translate.enabled = t;
+    }
     if let Some(s) = source.filter(|s| *s != profile.source_lang) {
         // Japanese manga and Traditional Chinese comics read right to left;
         // the others mostly left to right.
@@ -497,7 +501,7 @@ struct Plan {
 
 #[tauri::command]
 fn plan(app: State<App>, profile: Profile) -> Res<Plan> {
-    let host = profile.translate.remote_host().map_err(chain)?;
+    let host = if profile.translate.enabled { profile.translate.remote_host().map_err(chain)? } else { None };
     Ok(Plan {
         sends_images: host.is_some() && profile.translate.include_page_image,
         translate: host.unwrap_or_else(|| "This computer".into()),

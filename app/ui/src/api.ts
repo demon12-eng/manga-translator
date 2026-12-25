@@ -73,6 +73,8 @@ export interface Profile {
   detect: { model: string; mask_model: string; device: string; threshold: number };
   ocr: { model: string; device: string };
   translate: {
+    /** Off: comic pages are only cleaned, for people who translate themselves. Left out when on. */
+    enabled?: boolean;
     backend: "llama-server" | "openai-compat" | "anthropic" | "gemini";
     model: string;
     base_url?: string | null;
@@ -110,6 +112,9 @@ export interface Profile {
     context_tokens: number;
   };
 }
+
+/** Whether pages are translated, or only cleaned. */
+export const translates = (p: Profile) => p.translate.enabled !== false;
 
 export interface ProjectInfo {
   dir: string;
@@ -261,6 +266,8 @@ export interface ExportOptions {
   grey: boolean;
   quality: number;
   pages?: ExportPages;
+  /** The cleaned art without any lettering. */
+  cleaned?: boolean;
 }
 
 /** Languages pages can be read in (each has an OCR model). */
@@ -326,8 +333,14 @@ export const api = {
   clearRecent: () => invoke<void>("clear_recent"),
   openProject: (dir: string) => invoke<ProjectInfo>("open_project", { dir }),
   closeProject: () => invoke<void>("close_project"),
-  createProject: (inputs: string[], dir: string, profile: string, source?: string, target?: string) =>
-    invoke<ProjectInfo>("create_project", { inputs, dir, profile, source, target }),
+  createProject: (
+    inputs: string[],
+    dir: string,
+    profile: string,
+    source?: string,
+    target?: string,
+    translate?: boolean,
+  ) => invoke<ProjectInfo>("create_project", { inputs, dir, profile, source, target, translate }),
   createNovel: (inputs: string[], dir: string, profile: string, source?: string, target?: string) =>
     invoke<[ProjectInfo, string[]]>("create_novel", { inputs, dir, profile, source, target }),
   novelAdd: (inputs: string[]) => invoke<[number, string[]]>("novel_add", { inputs }),

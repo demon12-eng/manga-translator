@@ -129,6 +129,10 @@ pub enum TranslateBackend {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Translate {
+    /// Off for people who translate themselves: comic pages are read and
+    /// cleaned, and only lines typed by hand are lettered. Books ignore it.
+    #[serde(skip_serializing_if = "is_true")]
+    pub enabled: bool,
     pub backend: TranslateBackend,
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,9 +155,14 @@ pub struct Translate {
     pub context_tokens: u32,
 }
 
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
 impl Default for Translate {
     fn default() -> Self {
         Self {
+            enabled: true,
             backend: TranslateBackend::LlamaServer,
             model: "plamo-3-translate-8b-q4_k_m".into(),
             base_url: None,

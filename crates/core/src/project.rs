@@ -124,9 +124,11 @@ impl Stage {
         ["detect", "ocr", "translate", "inpaint", "typeset"][self as usize]
     }
 
-    /// Stages whose saved output this one reads.
-    pub fn needs(self) -> &'static [Stage] {
+    /// Stages whose saved output this one reads. Without a translation
+    /// (`Translate::enabled` off), cleaned pages are lettered as they are.
+    pub fn needs(self, translate: bool) -> &'static [Stage] {
         match self {
+            Self::Typeset if !translate => &[Self::Inpaint],
             Self::Detect => &[],
             Self::Ocr => &[Self::Detect],
             Self::Translate | Self::Inpaint => &[Self::Ocr],
@@ -270,7 +272,7 @@ impl Region {
         if !self.source_edited && self.ocr_conf.is_some_and(|c| c < crate::stages::LOW_CONFIDENCE) {
             v.push(format!("OCR is unsure about \u{201c}{}\u{201d}.", self.source_text));
         }
-        if self.target_text.trim().is_empty() {
+        if p.translate.enabled && self.target_text.trim().is_empty() {
             v.push("There is no translation.".into());
         }
         v.extend(self.review.clone());

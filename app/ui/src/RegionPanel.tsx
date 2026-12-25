@@ -8,6 +8,7 @@ export default function RegionPanel({
   regions,
   selected,
   busy,
+  translate,
   onSelect,
   onCommit,
   onRetranslate,
@@ -16,6 +17,8 @@ export default function RegionPanel({
   regions: Region[];
   selected: number | null;
   busy: boolean;
+  /** Off when the pages are only cleaned: the text is the user's own. */
+  translate: boolean;
   onSelect: (id: number | null) => void;
   onCommit: (next: Region[], label: string) => unknown;
   onRetranslate: (id: number) => void;
@@ -104,6 +107,7 @@ export default function RegionPanel({
                   r={r}
                   fonts={fonts}
                   busy={busy}
+                  translate={translate}
                   onChange={(patch, label) => change(r.id, patch, label)}
                   onStyle={(patch) => style(r, patch)}
                   onDelete={() =>
@@ -132,6 +136,7 @@ function Details({
   r,
   fonts,
   busy,
+  translate,
   onChange,
   onStyle,
   onDelete,
@@ -140,6 +145,7 @@ function Details({
   r: Region;
   fonts: string[];
   busy: boolean;
+  translate: boolean;
   onChange: (patch: Partial<Region>, label: string) => void;
   onStyle: (patch: Partial<RegionStyle>) => void;
   onDelete: () => void;
@@ -163,13 +169,14 @@ function Details({
         onChange={(e) => setSource(e.target.value)}
         onBlur={() => source !== r.source_text && onChange({ source_text: source }, "Edit Japanese")}
       />
-      <span className="small muted">Translation{r.target_edited ? " · edited" : ""}</span>
+      <span className="small muted">{translate ? `Translation${r.target_edited ? " · edited" : ""}` : "Your text"}</span>
       <textarea
         rows={3}
+        placeholder={translate ? undefined : "Type here to letter this line, or leave it empty"}
         value={target}
         autoFocus
         onChange={(e) => setTarget(e.target.value)}
-        onBlur={() => target !== r.target_text && onChange({ target_text: target }, "Edit translation")}
+        onBlur={() => target !== r.target_text && onChange({ target_text: target }, translate ? "Edit translation" : "Edit text")}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) (e.target as HTMLTextAreaElement).blur();
         }}
@@ -190,9 +197,11 @@ function Details({
           Leave as is
         </label>
         <span className="grow" />
-        <button disabled={busy || !r.source_text} onClick={onRetranslate} title="Ask the model again for this line">
-          Retranslate
-        </button>
+        {translate && (
+          <button disabled={busy || !r.source_text} onClick={onRetranslate} title="Ask the model again for this line">
+            Retranslate
+          </button>
+        )}
         <button className="danger" onClick={onDelete}>
           Delete
         </button>

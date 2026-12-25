@@ -10,6 +10,7 @@ import {
   NOVEL_FILES,
   SOURCE_LANGS,
   TARGET_LANGS,
+  translates,
   type Profile,
   type ProjectInfo,
   type Recent,
@@ -26,6 +27,8 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   const [profile, setProfile] = useState("");
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
+  /** Whether to translate, if the user chose here; otherwise the profile says. */
+  const [translate, setTranslate] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +45,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
     setInputs([]);
     setSource("");
     setTarget("");
+    setTranslate(null);
   };
 
   function forgetRecent(dir: string) {
@@ -151,7 +155,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
         if (warnings.length) setError(warnings.join(" "));
         onOpen(p);
       } else {
-        onOpen(await api.createProject(inputs, dir, profile, source || undefined, target || undefined));
+        onOpen(await api.createProject(inputs, dir, profile, source || undefined, target || undefined, translate ?? undefined));
       }
     } catch (e) {
       const m = message(e);
@@ -172,6 +176,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
   const sources = mode === "novel" && !scanned ? TARGET_LANGS : SOURCE_LANGS;
   const from = source || chosen?.source_lang || "ja";
   const into = target || chosen?.target_lang || "en";
+  const translating = mode === "novel" || (translate ?? (!chosen || translates(chosen)));
   return (
     <>
       <div className="topbar">
@@ -188,7 +193,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
               <button className={`mode ${mode === "comic" ? "on" : ""}`} onClick={() => setMode("comic")}>
                 <strong>Manga and comics</strong>
                 <span className="muted small">
-                  Pages are read, cleaned and lettered in the new language. Manga, manhwa, manhua, webtoons and comics.
+                  Pages are read, cleaned and lettered in the new language, or only cleaned. Manga, manhwa, manhua, webtoons and comics.
                 </span>
               </button>
               <button className={`mode ${mode === "novel" ? "on" : ""}`} onClick={() => setMode("novel")}>
@@ -271,7 +276,7 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                       </option>
                     ))}
                   </select>
-                  <span className="muted">translate into</span>
+                  <span className="muted">{translating ? "translate into" : "your own text is in"}</span>
                   <select value={into} onChange={(e) => setTarget(e.target.value)}>
                     {TARGET_LANGS.filter(([v]) => v !== from).map(([v, n]) => (
                       <option key={v} value={v}>
@@ -280,8 +285,23 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                     ))}
                   </select>
                 </div>
-                <span />
-                <span className="muted small">More languages can be added later, from the editor.</span>
+                {translating && (
+                  <>
+                    <span />
+                    <span className="muted small">More languages can be added later, from the editor.</span>
+                  </>
+                )}
+                {mode === "comic" && (
+                  <>
+                    <span className="muted">Translate the text</span>
+                    <label className="check">
+                      <input type="checkbox" checked={translating} onChange={(e) => setTranslate(e.target.checked)} />
+                      {translating
+                        ? "Turn off to only clean the pages, if you translate yourself"
+                        : "Off: the text is erased, and you get clean pages. No translation model is needed."}
+                    </label>
+                  </>
+                )}
                 <span className="muted">Profile</span>
                 <div className="row">
                   <select className="grow" value={profile} onChange={(e) => setProfile(e.target.value)}>
@@ -290,8 +310,8 @@ export default function Home({ onOpen, onSettings }: { onOpen: (p: ProjectInfo) 
                     ))}
                   </select>
                   {chosen && (
-                    <span className={`badge ${chosen.local_only ? "local" : "remote"}`}>
-                      {chosen.local_only ? "Stays on this computer" : `Text goes to ${chosen.translate.backend}`}
+                    <span className={`badge ${chosen.local_only || !translating ? "local" : "remote"}`}>
+                      {chosen.local_only || !translating ? "Stays on this computer" : `Text goes to ${chosen.translate.backend}`}
                     </span>
                   )}
                 </div>

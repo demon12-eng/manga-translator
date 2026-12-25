@@ -182,6 +182,9 @@ impl Novel {
     /// Saves the settings. Changing the target language only changes which
     /// translations are shown: each language keeps its own.
     pub fn set_profile(&self, p: &Profile) -> Result<()> {
+        // Cleaning without translating is for comics.
+        let mut p = p.clone();
+        p.translate.enabled = true;
         p.validate()?;
         self.set("profile", &p.to_toml())
     }

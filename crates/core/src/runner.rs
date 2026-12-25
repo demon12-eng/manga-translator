@@ -166,7 +166,7 @@ impl Engine {
         let ocr = p.ocr_model();
         let mut need = vec![&p.detect.model, &p.detect.mask_model, &ocr, &p.inpaint.model];
         let runtime;
-        if p.translate.backend == TranslateBackend::LlamaServer {
+        if p.translate.enabled && p.translate.backend == TranslateBackend::LlamaServer {
             need.push(&p.translate.model);
             runtime = self.store.runtime("llama-server")?.id.clone();
             need.push(&runtime);
@@ -306,7 +306,12 @@ impl Engine {
                     // The original text's length sets how loud a line is lettered.
                     .map(|r| json!([r.bbox, r.bubble, r.kind, r.skip, r.target_text, r.source_text, r.style]))
                     .collect();
-                json!([made_by(Stage::Inpaint)?, r, p.typeset, p.style.sfx, p.target_lang])
+                let mut v = json!([made_by(Stage::Inpaint)?, r, p.typeset, p.style.sfx, p.target_lang]);
+                if !p.translate.enabled {
+                    // Lines without text stay empty instead of showing the original.
+                    v.as_array_mut().expect("just made").push(json!("cleaned"));
+                }
+                v
             }
         };
         Ok(digest(&json!([VERSIONS[stage as usize], v])))
@@ -332,7 +337,7 @@ impl Engine {
                     None => Status::None,
                     Some(o) if o.status == "failed" => Status::Failed,
                     Some(o) => {
-                        let ready = stage.needs().iter().all(|n| s[*n as usize] == Status::Ok);
+                        let ready = stage.needs(profile.translate.enabled).iter().all(|n| s[*n as usize] == Status::Ok);
                         let same = o.input_hash == self.input_hash(project, profile, &page, stage, &extra)?;
                         if ready && same && o.status == "ok" { Status::Ok } else { Status::Stale }
                     }
@@ -363,7 +368,7 @@ impl Engine {
         ensure!(!pages.is_empty(), "There are no pages to run.");
         let mut forced: HashSet<Stage> = opt.from.into_iter().collect();
         for s in Stage::ALL {
-            if s.needs().iter().any(|n| forced.contains(n)) {
+            if s.needs(profile.translate.enabled).iter().any(|n| forced.contains(n)) {
                 forced.insert(s);
             }
         }
@@ -402,7 +407,8 @@ impl Engine {
         if last >= Stage::Ocr {
             self.local(c, Stage::Ocr).await?;
         }
-        if last >= Stage::Inpaint && c.profile.translate.remote_host()?.is_some() {
+        let translate = c.profile.translate.enabled;
+        if translate && last >= Stage::Inpaint && c.profile.translate.remote_host()?.is_some() {
             // A cloud translation leaves the GPU free, so erase text meanwhile.
             let (me, c2) = (self.clone(), c.clone());
             let side = tokio::spawn(async move { me.local(&c2, Stage::Inpaint).await });
@@ -414,7 +420,7 @@ impl Engine {
             t?;
             side?;
         } else {
-            if last >= Stage::Translate {
+            if translate && last >= Stage::Translate {
                 self.translate(c, gate).await?;
             }
             if last >= Stage::Inpaint {
@@ -436,7 +442,7 @@ impl Engine {
             // Earlier stages may have changed the page's row.
             let page = c.project.page(page.id)?;
             let mut ready = true;
-            for n in stage.needs() {
+            for n in stage.needs(c.profile.translate.enabled) {
                 ready &= c.project.output(page.id, *n)?.is_some_and(|o| o.status == "ok");
             }
             if !ready {
@@ -1040,6 +1046,69 @@ mod tests {
     }
 
     /// Two joined bubbles, lettered without any model.
+    /// With translation off, a page is finished once it is cleaned: bubbles
+    /// stay empty, and only lines typed by hand are lettered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pages_can_be_cleaned_without_a_translation() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Arc::new(Engine::new(d.path().join("home")).unwrap());
+        let mut prof = Profile::default();
+        assert!(!prof.to_toml().contains("enabled"), "older versions still read ordinary profiles");
+        assert!(e.missing(&prof).unwrap().contains(&prof.translate.model));
+        prof.translate.enabled = false;
+        assert!(!Profile::parse(&prof.to_toml()).unwrap().translate.enabled);
+        assert!(!e.missing(&prof).unwrap().iter().any(|m| *m == prof.translate.model || m.starts_with("llama")));
+
+        let p = Arc::new(Project::create(&d.path().join("p"), &prof).unwrap());
+        // A white page with two black bars for text.
+        let (w, h) = (400u32, 600u32);
+        let (mut img, mut mask) = (image::RgbImage::from_pixel(w, h, image::Rgb([255; 3])), image::GrayImage::new(w, h));
+        for (x0, y0) in [(80, 100), (80, 400)] {
+            for (x, y) in (x0..x0 + 40).flat_map(|x| (y0..y0 + 60).map(move |y| (x, y))) {
+                img.put_pixel(x, y, image::Rgb([0; 3]));
+                mask.put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        img.save(p.dir().join("source/0001.png")).unwrap();
+        mask.save(p.dir().join("masks/0001.png")).unwrap();
+        let id = p.add_page("source/0001.png", None, (w, h), "x", None).unwrap();
+        let line = |bbox| Region { source_text: "いらないわ".into(), ..Region::new(RegionKind::FreeText, bbox) };
+        let page = p.page(id).unwrap();
+        let out = |stage| Output {
+            input_hash: e.input_hash(&p, &prof, &page, stage, &e.extra(&p).unwrap()).unwrap(),
+            model_id: "m".into(), status: "ok".into(), error: None, finished_at: now(),
+        };
+        p.commit_detection(id, &[line([70, 90, 60, 80]), line([70, 390, 60, 80])], &out(Stage::Detect)).unwrap();
+        p.set_output(id, Stage::Ocr, &out(Stage::Ocr)).unwrap();
+        let run = || async {
+            let s = e.run(p.clone(), RunOptions::default(), CancellationToken::new(), Arc::new(|_| {})).await.unwrap();
+            assert!(s.failed.is_empty(), "{:?}", s.failed);
+            (s.done, image::open(p.dir().join("output/0001.png")).unwrap().into_luma8())
+        };
+        let dark = |i: &image::GrayImage, y: std::ops::Range<u32>| i.enumerate_pixels().filter(|(_, py, q)| y.contains(py) && q[0] < 128).count();
+
+        let (done, clean) = run().await;
+        assert_eq!((done, dark(&clean, 0..h)), (2, 0), "cleaned, and the original is not put back");
+        let s = e.status(&p, &prof).unwrap()[0].1;
+        assert_eq!(s, [Status::Ok, Status::Ok, Status::None, Status::Ok, Status::Ok]);
+        assert!(p.regions(id).unwrap().iter().all(|r| r.issues(&prof).is_empty()));
+        assert_eq!(run().await.0, 0, "nothing left to do");
+
+        // A line typed by hand is lettered; the other stays empty.
+        p.edit(id, "x", |v| {
+            v[0].target_text = "My own words".into();
+            Ok(())
+        })
+        .unwrap();
+        let (_, typed) = run().await;
+        assert!(dark(&typed, 0..300) > 0 && dark(&typed, 300..h) == 0);
+
+        // Turned on again, the page is waiting for its translation.
+        let mut on = prof.clone();
+        on.translate.enabled = true;
+        assert_eq!(e.status(&p, &on).unwrap()[0].1[4], Status::Stale);
+    }
+
     #[tokio::test]
     async fn edits_are_lettered_at_once_and_joined_bubbles_shared_out() {
         let d = tempfile::tempdir().unwrap();

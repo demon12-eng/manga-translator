@@ -105,6 +105,9 @@ editor you can:
   one under another (**Scroll view**, the default for webtoons). Arrow keys,
   `Space` or a click on either side turn pages; `V` switches view, `F` full
   screen, `Esc` goes back to the editor at the page you reached;
+- only clean the pages, if you translate yourself: turn off **Translate the
+  text** when creating the project or in its profile. No translation model is
+  needed; type your own lines to have them lettered, or export the clean pages;
 - pick several pages with `Ctrl`+click (or a run of pages with `Shift`+click)
   and translate or redo just those;
 - stop at any time, or close the app, and continue later: **Translate all**
@@ -129,7 +132,7 @@ editor you can:
   (cleaning is shared, so only translation and lettering run again);
 - export to CBZ, PDF, a fixed-layout EPUB, a folder of pictures or the script,
   one language or several at once, optionally resized and in greyscale for an
-  e-reader; all pages, only the translated ones, or pages typed as in a print
+  e-reader, with or without the lettering; all pages, only the translated ones, or pages typed as in a print
   dialog (`2, 4, 6, 10-12`).
 
 ### Story check
@@ -272,8 +275,9 @@ Other commands:
 | Command | Does |
 | --- | --- |
 | `mtl status <project>` | Which stage is done, out of date or failed for each page, and what needs a look |
+| `mtl run <input> --clean-only` | Only find, read and erase the text (`--translate` turns translation on again) |
 | `mtl run <project> --from translate` | Redo translation and what follows |
-| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages |
+| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages, `--cleaned` leaves out the lettering |
 | `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
 | `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--who Reiko=she` settles a guess (also `he`, `unknown`), `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages |
 | `mtl models list` | Also `download`, `verify`, `delete` |

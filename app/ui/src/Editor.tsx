@@ -10,6 +10,7 @@ import {
   projectFile,
   STAGE_NAMES,
   STAGES,
+  translates,
   type ExportFormat,
   type ExportOptions,
   type ExportPages,
@@ -47,6 +48,9 @@ export default function Editor({
   onSettings: () => void;
   onProfile: (p: Profile) => void;
 }) {
+  /** Off when the pages are only cleaned, for people who translate themselves. */
+  const on = translates(project.profile);
+  const steps = on ? STAGES : STAGES.filter((s) => s !== "translate");
   const [pages, setPages] = useState<PageInfo[]>([]);
   const [pageId, setPageId] = useState<number | null>(null);
   // Pages picked with Ctrl or Shift, in page order; the shown page is always one of them.
@@ -184,7 +188,7 @@ export default function Editor({
     if (!stage) return;
     if (scope === "all") {
       const ok = await ask(
-        `Redo on all ${pages.length} pages: ${REDO[stage].toLowerCase()}?\n\nResults already there are replaced. Your own edits (text, boxes, painted masks) are kept.`,
+        `Redo on all ${pages.length} pages: ${redoes(stage, on).toLowerCase()}?\n\nResults already there are replaced. Your own edits (text, boxes, painted masks) are kept.`,
         { kind: "warning", okLabel: "Redo" },
       );
       if (!ok) return;
@@ -249,7 +253,7 @@ export default function Editor({
   }
 
   async function translateAll() {
-    if (await run()) await afterTranslation(true);
+    if ((await run()) && on) await afterTranslation(true);
   }
 
   /** Runs the story check, or offers it, if the user's choice says so. */
@@ -452,7 +456,7 @@ export default function Editor({
     await switchTo(start, true);
   }
 
-  const local = project.profile.local_only || project.profile.translate.backend === "llama-server";
+  const local = !on || project.profile.local_only || project.profile.translate.backend === "llama-server";
   return (
     <>
       <div className="topbar">
@@ -469,19 +473,21 @@ export default function Editor({
         <button className="link" onClick={() => setDialog("profile")}>
           {project.profile.name}
         </button>
-        <select
-          value={project.profile.target_lang}
-          disabled={busy}
-          title="The language shown and translated into. Each keeps its own translations and lettered pages."
-          onChange={(e) => (e.target.value === "" ? setDialog("languages") : switchTo(e.target.value))}
-        >
-          {langs.map((l) => (
-            <option key={l} value={l}>
-              {langName(l)}
-            </option>
-          ))}
-          <option value="">Languages…</option>
-        </select>
+        {on && (
+          <select
+            value={project.profile.target_lang}
+            disabled={busy}
+            title="The language shown and translated into. Each keeps its own translations and lettered pages."
+            onChange={(e) => (e.target.value === "" ? setDialog("languages") : switchTo(e.target.value))}
+          >
+            {langs.map((l) => (
+              <option key={l} value={l}>
+                {langName(l)}
+              </option>
+            ))}
+            <option value="">Languages…</option>
+          </select>
+        )}
         <span className="grow" />
         {busy ? (
           <button
@@ -496,7 +502,7 @@ export default function Editor({
         ) : (
           <>
             <button className="primary" disabled={!pages.length} onClick={translateAll}>
-              Translate all
+              {on ? "Translate all" : "Clean all"}
             </button>
             <button
               disabled={!page}
@@ -513,16 +519,16 @@ export default function Editor({
             >
               <option value="">Redo…</option>
               <optgroup label={chosen.length > 1 ? `These ${chosen.length} pages (${seqs})` : `This page (${page?.seq ?? ""})`}>
-                {STAGES.map((s) => (
+                {steps.map((s) => (
                   <option key={s} value={`some:${s}`}>
-                    {REDO[s]}
+                    {redoes(s, on)}
                   </option>
                 ))}
               </optgroup>
               <optgroup label={`All ${pages.length} pages`}>
-                {STAGES.map((s) => (
+                {steps.map((s) => (
                   <option key={s} value={`all:${s}`}>
-                    {REDO[s]}
+                    {redoes(s, on)}
                   </option>
                 ))}
               </optgroup>
@@ -558,12 +564,12 @@ export default function Editor({
                 src={p.status[4] === "ok" ? projectFile("output", p.seq, "png", p.version) : pageImage(p)}
                 alt={`Page ${p.seq}`}
               />
-              <div className="dots" title={STAGES.map((s, i) => `${STAGE_NAMES[s]}: ${p.status[i]}`).join("\n")}>
+              <div className="dots" title={steps.map((s) => `${STAGE_NAMES[s]}: ${p.status[STAGES.indexOf(s)]}`).join("\n")}>
                 <span className="small" style={{ marginRight: 4 }}>
                   {p.seq}
                 </span>
-                {p.status.map((s, i) => (
-                  <span key={i} className={`dot ${s}`} />
+                {steps.map((s) => (
+                  <span key={s} className={`dot ${p.status[STAGES.indexOf(s)]}`} />
                 ))}
                 {p.issues > 0 && (
                   <span className="issue" style={{ marginLeft: "auto" }} title={`${p.issues} to check`}>
@@ -579,7 +585,7 @@ export default function Editor({
           <div className="toolbar">
             {(["original", "clean", "output"] as Layer[]).map((l) => (
               <button key={l} className={shownLayer === l ? "on" : ""} onClick={() => setLayer(l)}>
-                {{ original: "Original", clean: "Cleaned", output: "Translated" }[l]}
+                {{ original: "Original", clean: "Cleaned", output: on ? "Translated" : "With your text" }[l]}
               </button>
             ))}
             <span style={{ width: 12 }} />
@@ -721,28 +727,33 @@ export default function Editor({
         </div>
         <div className="side">
           <div className="tabs" style={{ padding: "0 8px" }}>
-            <button className={side === "regions" ? "on" : ""} onClick={() => setSide("regions")}>
+            <button className={side === "regions" || !on ? "on" : ""} onClick={() => setSide("regions")}>
               Text {page ? `· page ${page.seq}` : ""}
             </button>
-            <button className={side === "glossary" ? "on" : ""} onClick={() => setSide("glossary")}>
-              Glossary & names
-            </button>
-            <button className={side === "story" ? "on" : ""} onClick={() => setSide("story")}>
-              Story check
-              {story.items.length > 0 && (
-                <span className="count" title={`${story.items.length} to look at`}>
-                  {story.items.length}
-                </span>
-              )}
-            </button>
+            {on && (
+              <>
+                <button className={side === "glossary" ? "on" : ""} onClick={() => setSide("glossary")}>
+                  Glossary & names
+                </button>
+                <button className={side === "story" ? "on" : ""} onClick={() => setSide("story")}>
+                  Story check
+                  {story.items.length > 0 && (
+                    <span className="count" title={`${story.items.length} to look at`}>
+                      {story.items.length}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
           </div>
           <div className="side-body">
-            {side === "regions" && page && (
+            {(side === "regions" || !on) && page && (
               <RegionPanel
                 page={page}
                 regions={regions}
                 selected={selected}
                 busy={busy}
+                translate={on}
                 onSelect={setSelected}
                 onCommit={commit}
                 onRetranslate={async (id) => {
@@ -760,8 +771,8 @@ export default function Editor({
                 }}
               />
             )}
-            {side === "glossary" && <GlossaryPanel busy={busy} onError={fail} onChanged={() => loadPages()} />}
-            {side === "story" && (
+            {on && side === "glossary" && <GlossaryPanel busy={busy} onError={fail} onChanged={() => loadPages()} />}
+            {on && side === "story" && (
               <StoryPanel
                 story={story}
                 busy={running}
@@ -792,6 +803,7 @@ export default function Editor({
           pages={pages}
           start={pageId}
           rtl={project.profile.reading_order === "right-to-left"}
+          cleanOnly={!on}
           onClose={(id) => {
             setReading(false);
             if (id != null && id !== pageId) {
@@ -806,6 +818,7 @@ export default function Editor({
           picked={chosen.length > 1 ? seqs : ""}
           langs={langs}
           current={project.profile.target_lang}
+          translated={on}
           onClose={() => setDialog(null)}
           onDone={setStatus}
         />
@@ -867,6 +880,11 @@ const FORMATS: [ExportFormat, string][] = [
   ["json", "Script as JSON"],
 ];
 
+/** What redoing a step also redoes; nothing is translated when the pages are only cleaned. */
+function redoes(s: Stage, translated: boolean): string {
+  return translated ? REDO[s] : REDO[s].replace("translation, ", "");
+}
+
 /** What redoing each step also redoes: the steps that use its result. */
 const REDO: Record<Stage, string> = {
   detect: "Detection, then everything after",
@@ -900,6 +918,7 @@ function ExportDialog({
   picked,
   langs,
   current,
+  translated,
   onClose,
   onDone,
 }: {
@@ -907,6 +926,8 @@ function ExportDialog({
   picked: string;
   langs: string[];
   current: string;
+  /** Off when the pages are only cleaned. */
+  translated: boolean;
   onClose: () => void;
   onDone: (s: string) => void;
 }) {
@@ -918,8 +939,13 @@ function ExportDialog({
   const [range, setRange] = useState(picked);
   const pages: ExportPages = which === "range" ? { range } : which;
   const pictures = format !== "txt" && format !== "json";
+  const [clean, setClean] = useState(false);
+  const cleaned = pictures && clean;
+  // Without lettering, the pages are the same in every language.
+  const into = cleaned ? [current] : chosen;
+  const word = translated && !cleaned ? "translated" : cleaned ? "cleaned" : "finished";
   const options: ExportOptions = pictures
-    ? { fit: SCREENS[screen][1], grey, quality: 90, pages }
+    ? { fit: SCREENS[screen][1], grey, quality: 90, pages, cleaned }
     : { fit: null, grey: false, quality: 90, pages };
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -932,13 +958,13 @@ function ExportDialog({
     if (typeof dest !== "string") return;
     setBusy(true);
     try {
-      if (chosen.length === 1 && chosen[0] === current) {
+      if (into.length === 1 && into[0] === current) {
         const r = await api.exportProject(format, dest, options);
         onDone(
-          `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${ranges(r.originals)} are not translated yet and were exported as they are.` : ""}`,
+          `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${ranges(r.originals)} are not ${word} yet and were exported as they are.` : ""}`,
         );
       } else {
-        const all = await api.exportLanguages(format, dest, chosen, options);
+        const all = await api.exportLanguages(format, dest, into, options);
         const parts = all.map(
           ([l, r]) => `${langName(l)}: ${r.path}${r.originals.length ? ` (${r.originals.length} pages untranslated)` : ""}`,
         );
@@ -970,7 +996,7 @@ function ExportDialog({
             </label>
             <label className="check">
               <input type="radio" checked={which === "translated"} onChange={() => setWhich("translated")} />
-              Translated pages only
+              {word[0].toUpperCase() + word.slice(1)} pages only
             </label>
             <label className="check">
               <input type="radio" checked={which === "range"} onChange={() => setWhich("range")} />
@@ -989,6 +1015,15 @@ function ExportDialog({
         </div>
         {pictures && (
           <div className="form">
+            <span className="muted">Lettering</span>
+            <label className="check">
+              <input type="checkbox" checked={!clean} onChange={(e) => setClean(!e.target.checked)} />
+              {clean
+                ? "Off: only the cleaned art, to letter in another program"
+                : translated
+                  ? "Turn off to export the cleaned pages without text"
+                  : "Includes lines you typed; turn off for empty bubbles"}
+            </label>
             <span className="muted">Fit pages to</span>
             <select value={screen} onChange={(e) => setScreen(Number(e.target.value))}>
               {SCREENS.map(([n], i) => (
@@ -1004,7 +1039,7 @@ function ExportDialog({
             </label>
           </div>
         )}
-        {langs.length > 1 && (
+        {langs.length > 1 && translated && !cleaned && (
           <>
             <h3 style={{ marginBottom: 0 }}>Languages</h3>
             {langs.map((l) => (
@@ -1030,7 +1065,7 @@ function ExportDialog({
           <button onClick={onClose}>Cancel</button>
           <button
             className="primary"
-            disabled={busy || !chosen.length || (which === "range" && !range.trim())}
+            disabled={busy || !into.length || (which === "range" && !range.trim())}
             onClick={go}
           >
             {busy ? "Exporting…" : "Choose where…"}

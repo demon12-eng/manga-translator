@@ -47,6 +47,11 @@ stays the text to read and erase. After an edit the app runs with
 `letter_only`: clean and letter with the text as it is, even where it is due to
 be read or translated again.
 
+With `translate.enabled = false` in the profile, the translate step is left out
+and typesetting needs only the cleaned page (`Stage::needs`): lines typed by
+hand are lettered, the others stay empty instead of showing the original. So
+`output/` is the finished page either way. Novels always have it on.
+
 ## Book projects (novels)
 
 ```text

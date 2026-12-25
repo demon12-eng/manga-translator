@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.1.5 (2026-12-25)
 
+- **Clean without translating**, for people who translate themselves. Turn off
+  **Translate the text** when you create a project, or later in its profile.
+  The app then finds, reads and erases the text and stops there; the button
+  says **Clean all**, and no translation model is downloaded or used. Type a
+  line in **Your text** and it is lettered into its bubble; lines you leave
+  empty stay clean. On the command line: `mtl run <input> --clean-only`.
+- **Export cleaned pages**: turn off **Lettering** in the export window to get
+  the cleaned art without text, from translated projects too
+  (`mtl export <project> --cleaned`).
 - **Move the lettering**: on the **Translated** page, drag a box to move its
   text, and pull its corners to give the text more or less room. The text to
   read and erase stays where it was; to change that, use the **Original** page.
@@ -15,6 +24,7 @@
   as "2". A size too large for its space now says so.
 - Pages lettered by an earlier version are lettered again when they are opened,
   or all at once with **Translate all**. Nothing is translated again.
+- A project opened with this version cannot be opened with 0.1.4 or older.
 
 ## 0.1.4 (2026-12-24)
 

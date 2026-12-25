@@ -9,10 +9,11 @@ export function readerImage(p: PageInfo): string {
   return p.status[4] !== "none" ? projectFile("output", p.seq, "png", p.version) : pageImage(p);
 }
 
-function label(p: PageInfo): string {
-  if (p.status[4] === "ok") return "Translated";
-  if (p.status[4] === "stale") return "Translated (out of date)";
-  return "Original: not lettered yet";
+function label(p: PageInfo, cleanOnly: boolean): string {
+  const done = cleanOnly ? "Cleaned" : "Translated";
+  if (p.status[4] === "ok") return done;
+  if (p.status[4] === "stale") return `${done} (out of date)`;
+  return cleanOnly ? "Original: not cleaned yet" : "Original: not lettered yet";
 }
 
 async function fullScreen(on: boolean) {
@@ -33,11 +34,14 @@ export default function Reader({
   pages,
   start,
   rtl,
+  cleanOnly,
   onClose,
 }: {
   pages: PageInfo[];
   start: number | null;
   rtl: boolean;
+  /** The project is not translated, only cleaned. */
+  cleanOnly: boolean;
   onClose: (pageId: number | null) => void;
 }) {
   const [i, setI] = useState(() => Math.max(0, pages.findIndex((p) => p.id === start)));
@@ -170,7 +174,7 @@ export default function Reader({
 
       <div className="reader-bar">
         <span>
-          Page {page.seq} of {pages.length} · <span className={page.status[4] === "none" ? "muted" : ""}>{label(page)}</span>
+          Page {page.seq} of {pages.length} · <span className={page.status[4] === "none" ? "muted" : ""}>{label(page, cleanOnly)}</span>
         </span>
         <span className="grow" />
         <button onClick={() => go(rtl ? i + 1 : i - 1)} disabled={rtl ? i >= last : i <= 0} title={leftLabel}>

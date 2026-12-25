@@ -52,11 +52,13 @@ pub struct Options {
     pub quality: u8,
     /// Which pages to export.
     pub pages: Pages,
+    /// The cleaned art without any lettering, to letter in another program.
+    pub cleaned: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { fit: None, grey: false, quality: 92, pages: Pages::All }
+        Self { fit: None, grey: false, quality: 92, pages: Pages::All, cleaned: false }
     }
 }
 
@@ -107,9 +109,11 @@ pub fn parse_range(spec: &str, last: i64) -> Result<Vec<i64>> {
     Ok(out.into_iter().collect())
 }
 
-/// Whether the page's lettering is done.
-fn translated(p: &Project, pg: &Page) -> Result<bool> {
-    Ok(p.output(pg.id, Stage::Typeset)?.is_some_and(|o| o.status == "ok") && p.file("output", pg).is_file())
+/// The page's picture to export, if it is done: cleaned, or cleaned and lettered.
+fn done(p: &Project, pg: &Page, cleaned: bool) -> Result<Option<PathBuf>> {
+    let (stage, dir) = if cleaned { (Stage::Inpaint, "clean") } else { (Stage::Typeset, "output") };
+    let file = p.file(dir, pg);
+    Ok((p.output(pg.id, stage)?.is_some_and(|o| o.status == "ok") && file.is_file()).then_some(file))
 }
 
 impl Options {
@@ -143,21 +147,20 @@ impl Options {
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub pages: usize,
-    /// Numbers of pages exported without a translation.
+    /// Numbers of pages exported as they were, since they are not done yet.
     pub originals: Vec<i64>,
     pub path: PathBuf,
 }
 
 /// One exported picture: a page, or all slices of a strip put back together.
-fn load(p: &Project, group: &[Page], originals: &mut Vec<i64>) -> Result<RgbImage> {
+fn load(p: &Project, group: &[Page], cleaned: bool, originals: &mut Vec<i64>) -> Result<RgbImage> {
     let mut parts = Vec::new();
     for pg in group {
-        let out = p.file("output", pg);
-        let ready = translated(p, pg)?;
-        if !ready {
+        let file = done(p, pg, cleaned)?.unwrap_or_else(|| {
             originals.push(pg.seq);
-        }
-        parts.push(util::load_rgb(&if ready { out } else { p.page_image(pg) })?);
+            p.page_image(pg)
+        });
+        parts.push(util::load_rgb(&file)?);
     }
     if parts.len() == 1 {
         return Ok(parts.remove(0));
@@ -190,7 +193,7 @@ pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on:
     for g in all.chunk_by(|a, b| a.strip.is_some() && a.strip == b.strip) {
         let keep = match &opts.pages {
             Pages::All => true,
-            Pages::Translated => g.iter().map(|pg| translated(p, pg)).collect::<Result<Vec<_>>>()?.into_iter().all(|t| t),
+            Pages::Translated => g.iter().map(|pg| done(p, pg, opts.cleaned)).collect::<Result<Vec<_>>>()?.iter().all(|f| f.is_some()),
             Pages::Range(_) => g.iter().any(|pg| wanted.binary_search(&pg.seq).is_ok()),
         };
         if keep {
@@ -200,7 +203,7 @@ pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on:
     ensure!(
         !groups.is_empty(),
         "{}",
-        if opts.pages == Pages::Translated { "No page is translated yet." } else { "No page matches." }
+        if opts.pages == Pages::Translated { if opts.cleaned { "No page is cleaned yet." } else { "No page is finished yet." } } else { "No page matches." }
     );
     let some = opts.pages != Pages::All;
     let mut originals = Vec::new();
@@ -218,7 +221,7 @@ pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on:
             let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
             for (i, g) in groups.iter().enumerate() {
                 z.start_file(name(i, "jpg"), o)?;
-                z.write_all(&opts.jpeg(&opts.apply(load(p, g, &mut originals)?))?)?;
+                z.write_all(&opts.jpeg(&opts.apply(load(p, g, opts.cleaned, &mut originals)?))?)?;
                 on(i + 1);
             }
             util::write_atomic(dest, &z.finish()?.into_inner())?;
@@ -228,7 +231,7 @@ pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on:
             for (i, g) in groups.iter().enumerate() {
                 // The page keeps its printed size whatever the picture's resolution.
                 // PDF pictures here are RGB, so grey pages are written as RGB.
-                let img = opts.apply(load(p, g, &mut originals)?);
+                let img = opts.apply(load(p, g, opts.cleaned, &mut originals)?);
                 pdf.page(img.width(), img.height(), g[0].width_pt, &util::jpeg(&img, opts.quality.clamp(1, 100))?);
                 on(i + 1);
             }
@@ -237,7 +240,7 @@ pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on:
         Format::Epub => {
             let mut pics = Vec::new();
             for (i, g) in groups.iter().enumerate() {
-                let img = opts.apply(load(p, g, &mut originals)?);
+                let img = opts.apply(load(p, g, opts.cleaned, &mut originals)?);
                 pics.push((img.width(), img.height(), opts.jpeg(&img)?));
                 on(i + 1);
             }
@@ -248,7 +251,7 @@ pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on:
         _ => {
             std::fs::create_dir_all(dest)?;
             for (i, g) in groups.iter().enumerate() {
-                let img = opts.apply(load(p, g, &mut originals)?);
+                let img = opts.apply(load(p, g, opts.cleaned, &mut originals)?);
                 let (e, b) = match format {
                     Format::Jpg => ("jpg", opts.jpeg(&img)?),
                     f => {
@@ -543,6 +546,16 @@ mod tests {
         let mut names: Vec<String> = z.file_names().map(|n| n.unwrap().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["0002.jpg", "0007.jpg", "0008.jpg"]);
+
+        // Page 3 is cleaned but not lettered.
+        let pg = p.pages().unwrap()[2].clone();
+        util::save_png(&p.file("clean", &pg), &image::DynamicImage::ImageRgb8(RgbImage::from_pixel(40, 60, Rgb([99; 3])))).unwrap();
+        let ok = p.output(p.pages().unwrap()[4].id, Stage::Typeset).unwrap().unwrap();
+        p.set_output(pg.id, Stage::Inpaint, &ok).unwrap();
+        let opts = Options { pages: Pages::Translated, cleaned: true, ..Options::default() };
+        let r = export_with(&p, Format::Png, &d.path().join("c"), &opts, &mut |_| {}).unwrap();
+        assert_eq!((r.pages, r.originals.len()), (1, 0));
+        assert_eq!(util::load_rgb(&d.path().join("c/0003.png")).unwrap().get_pixel(1, 1)[0], 99);
 
         // Everything still exports as before, numbered from 1.
         assert_eq!(run(Pages::All, Format::Cbz, "a.cbz").unwrap().pages, 9);

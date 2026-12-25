@@ -58,6 +58,13 @@ enum Cmd {
         /// Export target. Defaults to a name beside the project.
         #[arg(short, long)]
         out: Option<PathBuf>,
+        /// Only find, read and erase the text, for translating by hand. Kept
+        /// for the project; `--translate` turns translation on again.
+        #[arg(long)]
+        clean_only: bool,
+        /// Translate a project that was made with `--clean-only`.
+        #[arg(long, conflicts_with = "clean_only")]
+        translate: bool,
         /// Download missing models without asking.
         #[arg(short, long)]
         yes: bool,
@@ -89,6 +96,9 @@ enum Cmd {
         /// Pages to export: all, translated, or numbers such as "2,4,6,10-12".
         #[arg(long, default_value = "all")]
         pages: String,
+        /// The cleaned art without any lettering.
+        #[arg(long)]
+        cleaned: bool,
         /// JPEG quality, 1 to 100.
         #[arg(long, default_value_t = 92)]
         quality: u8,
@@ -238,11 +248,15 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
     let engine = Arc::new(Engine::new(home.clone())?);
     let profiles = ProfileStore::new(&home);
     match cmd {
-        Cmd::Run { input, profile, project, from, until, pages, export, out, yes } => {
+        Cmd::Run { input, profile, project, from, until, pages, export, out, clean_only, translate, yes } => {
             let profile = profile.map(|n| profiles.find(&n)).transpose()?;
             let p = open_or_create(&engine, &input, project, profile.as_ref(), &cancel)?;
             let p = Arc::new(p);
-            let prof = p.profile()?;
+            let mut prof = p.profile()?;
+            if clean_only || translate {
+                prof.translate.enabled = translate;
+                p.set_profile(&prof)?;
+            }
             let missing = engine.missing(&prof)?;
             if !missing.is_empty() {
                 println!("\"{}\" needs files that are not downloaded yet.", prof.name);
@@ -250,6 +264,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             }
             println!("Profile: {}", prof.name);
             match prof.translate.remote_host()? {
+                _ if !prof.translate.enabled => println!("Nothing is translated: the text is erased, and lines you typed are lettered."),
                 Some(h) => println!(
                     "Translation sends the recognised text{} to {h}. Everything else stays on this computer.",
                     if prof.translate.include_page_image { " and the page images" } else { "" }
@@ -296,7 +311,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             add_pages(&engine, &p, &inputs, &cancel)?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Export { project, format, out, force, fit, grey, quality, pages } => {
+        Cmd::Export { project, format, out, force, fit, grey, quality, pages, cleaned } => {
             let fit = match fit {
                 Some(s) => {
                     let (w, h) = s.split_once(['x', 'X']).context("--fit takes WIDTHxHEIGHT, such as 1264x1680")?;
@@ -304,7 +319,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
                 }
                 None => None,
             };
-            let opts = export::Options { fit, grey, quality, pages: export::Pages::parse(&pages) };
+            let opts = export::Options { fit, grey, quality, pages: export::Pages::parse(&pages), cleaned };
             write_export(&Project::open(&project)?, format, out, force, &opts)?;
             Ok(ExitCode::SUCCESS)
         }
@@ -562,7 +577,8 @@ fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool, opts: &e
     let format = Format::from(f);
     let ext = format!("{format:?}").to_lowercase();
     let out = out.unwrap_or_else(|| {
-        let base = format!("{} translated", p.name().trim_end_matches(" project"));
+        let what = if opts.cleaned || p.profile().is_ok_and(|x| !x.translate.enabled) { "cleaned" } else { "translated" };
+        let base = format!("{} {what}", p.name().trim_end_matches(" project"));
         p.dir().with_file_name(if format.is_folder() { base } else { format!("{base}.{ext}") })
     });
     let taken = if out.is_dir() { out.read_dir()?.next().is_some() } else { out.exists() };
@@ -570,7 +586,7 @@ fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool, opts: &e
     let r = export::export_with(p, format, &out, opts, &mut |_| {})?;
     if !r.originals.is_empty() {
         let l: Vec<String> = r.originals.iter().map(i64::to_string).collect();
-        eprintln!("Not translated yet, exported as they were: pages {}", l.join(", "));
+        eprintln!("Not finished yet, exported as they were: pages {}", l.join(", "));
     }
     println!("Exported {} pages to {}", r.pages, r.path.display());
     Ok(())

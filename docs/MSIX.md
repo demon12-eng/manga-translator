@@ -84,7 +84,7 @@ Import-Certificate -FilePath release\msix-test-certificate.cer -CertStoreLocatio
 ```
 
 ```powershell
-Add-AppxPackage release\Manga-Translator-0.1.4-x64.msix
+Add-AppxPackage release\Manga-Translator-0.1.5-x64.msix
 ```
 
 To remove both afterwards: uninstall *Manga Translator* from Start, then

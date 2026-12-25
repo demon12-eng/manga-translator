@@ -516,8 +516,9 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
             continue;
         }
         if r.target_text.trim().is_empty() {
-            if erased(r, profile.style.sfx) {
-                // An untranslated line is better than an empty bubble.
+            if profile.translate.enabled && erased(r, profile.style.sfx) {
+                // An untranslated line is better than an empty bubble, unless
+                // empty bubbles are what was asked for.
                 let b = rect(&r.bbox, 24, w, h);
                 let back = imageops::crop_imm(&source, b[0], b[1], b[2] - b[0], b[3] - b[1]).to_image();
                 imageops::replace(&mut img, &back, b[0] as i64, b[1] as i64);

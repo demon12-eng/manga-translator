@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { api, SOURCE_LANGS, TARGET_LANGS, type ModelView, type Profile } from "./api";
+import { api, SOURCE_LANGS, TARGET_LANGS, translates, type ModelView, type Profile } from "./api";
 
 /** The model list's last choice, which asks for a file instead. */
 const OWN_FILE = "\u0000own-file";
@@ -41,6 +41,7 @@ export default function ProfileForm({
     onChange({ ...p, [section]: { ...(p[section] as object), ...patch } });
   const t = p.translate;
   const local = t.backend === "llama-server";
+  const on = novel || translates(p);
   const translators = models.filter((m) => m.stage === "translate");
   const r = p.review;
   const reviewers = models.filter((m) => m.stage === "review");
@@ -58,7 +59,7 @@ export default function ProfileForm({
           </option>
         ))}
       </select>
-      <span className="muted">Translate into</span>
+      <span className="muted">{on ? "Translate into" : "Your own text is in"}</span>
       <select value={p.target_lang} onChange={(e) => onChange({ ...p, target_lang: e.target.value })}>
         {TARGET_LANGS.filter(([v]) => v !== p.source_lang).map(([v, n]) => (
           <option key={v} value={v}>
@@ -91,6 +92,19 @@ export default function ProfileForm({
       <h3 className="span" style={{ marginTop: 8 }}>
         Translation
       </h3>
+      {!novel && (
+        <>
+          <span className="muted">Translate the text</span>
+          <label className="check">
+            <input type="checkbox" checked={on} onChange={(e) => set("translate", { enabled: e.target.checked })} />
+            {on
+              ? "Turn off to only clean the pages, if you translate yourself"
+              : "Off: the text is erased, and only lines you type are lettered"}
+          </label>
+        </>
+      )}
+      {on && (
+        <>
       <span className="muted">Service</span>
       <select
         value={t.backend}
@@ -288,6 +302,8 @@ export default function ProfileForm({
             value={r.base_url ?? ""}
             onChange={(e) => set("review", { base_url: e.target.value || null })}
           />
+        </>
+      )}
         </>
       )}
       {!novel && (
