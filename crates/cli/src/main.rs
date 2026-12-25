@@ -257,7 +257,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
                 None => println!("Everything runs on this computer."),
             }
             let pages = pages.map(|s| page_ids(&p, &s)).transpose()?;
-            let opt = RunOptions { pages, from, until };
+            let opt = RunOptions { pages, from, until, letter_only: false };
             let s = engine.run(p.clone(), opt, cancel.clone(), progress()).await?;
             for (page, stage, e) in &s.failed {
                 eprintln!("Page {page}, {}: {e}", stage.as_str());

@@ -43,6 +43,8 @@ interface Props {
   showMask: boolean;
   showBoxes: boolean;
   regions: Region[];
+  /** The box shown for a region: around the original text, or around its lettering. */
+  boxOf: (r: Region) => Box;
   selected: number | null;
   tool: Tool;
   brush: number;
@@ -126,7 +128,7 @@ export default function PageCanvas(props: Props) {
     const node = selected != null && tool === "select" ? stage.current?.findOne(`#r${selected}`) : null;
     t.nodes(node ? [node] : []);
     t.getLayer()?.batchDraw();
-  }, [selected, regions, tool]);
+  }, [selected, regions, tool, props.boxOf]);
 
   const toPage = (): [number, number] | null => {
     const p = stage.current?.getPointerPosition();
@@ -239,7 +241,7 @@ export default function PageCanvas(props: Props) {
         </Layer>
         <Layer visible={props.showBoxes && !masking}>
           {regions.map((r, i) => {
-            const [x0, y0, w, h] = r.bbox;
+            const [x0, y0, w, h] = props.boxOf(r);
             const c = COLOURS[r.kind];
             const on = r.id === selected;
             const label = 13 / view.scale;

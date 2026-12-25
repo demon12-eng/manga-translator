@@ -83,6 +83,11 @@ const MIGRATIONS: &[&str] = &[
     "#,
     // 5: the story check. `drafted` marks names a model wrote.
     concat!("ALTER TABLE character ADD COLUMN drafted INTEGER NOT NULL DEFAULT 0;", story_tables!()),
+    // 6: where each line's lettering went, so it can be moved on the page.
+    r#"
+    ALTER TABLE region_text ADD COLUMN frame TEXT;
+    ALTER TABLE lang_text ADD COLUMN frame TEXT;
+    "#,
 ];
 
 /// Stages whose results belong to one target language.
@@ -182,6 +187,10 @@ pub struct RegionStyle {
     pub outline: Option<[u8; 3]>,
     pub bold: Option<bool>,
     pub italic: Option<bool>,
+    /// The box the user put the lettering in: x, y, width, height. Reading and
+    /// cleaning keep to the region's own box.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<[i32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -219,6 +228,9 @@ pub struct Region {
     /// Why this region needs a look, if it does.
     #[serde(default)]
     pub review: Option<String>,
+    /// Around the finished lettering: x, y, width, height.
+    #[serde(default)]
+    pub frame: Option<[i32; 4]>,
 }
 
 fn vertical() -> String {
@@ -244,6 +256,7 @@ impl Region {
             target_edited: false,
             style: RegionStyle::default(),
             review: None,
+            frame: None,
         }
     }
 
@@ -303,7 +316,7 @@ pub struct Project {
 }
 
 const REGION_SQL: &str = "SELECT r.id, r.page_id, r.seq, r.kind, r.bbox, r.bubble, r.direction, r.skip, r.edited,
-    t.source_text, t.ocr_conf, t.target_text, t.source_edited, t.target_edited, t.style, t.review
+    t.source_text, t.ocr_conf, t.target_text, t.source_edited, t.target_edited, t.style, t.review, t.frame
     FROM region r LEFT JOIN region_text t ON t.region_id = r.id";
 
 fn region_row(r: &Row) -> rusqlite::Result<Region> {
@@ -329,6 +342,7 @@ fn region_row(r: &Row) -> rusqlite::Result<Region> {
         target_edited: r.get::<_, Option<bool>>(13)?.unwrap_or_default(),
         style: r.get::<_, Option<String>>(14)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
         review: r.get(15)?,
+        frame: r.get::<_, Option<String>>(16)?.and_then(|s| serde_json::from_str(&s).ok()),
     })
 }
 
@@ -351,8 +365,8 @@ fn insert_region(c: &Connection, page: i64, r: &Region) -> Result<i64> {
     )?;
     let id = c.last_insert_rowid();
     c.execute(
-        "INSERT INTO region_text (region_id, source_text, ocr_conf, target_text, source_edited, target_edited, style, review)
-         VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO region_text (region_id, source_text, ocr_conf, target_text, source_edited, target_edited, style, review, frame)
+         VALUES (?,?,?,?,?,?,?,?,?)",
         params![
             id,
             r.source_text,
@@ -361,7 +375,8 @@ fn insert_region(c: &Connection, page: i64, r: &Region) -> Result<i64> {
             r.source_edited,
             r.target_edited,
             (r.style != RegionStyle::default()).then(|| serde_json::to_string(&r.style)).transpose()?,
-            r.review
+            r.review,
+            r.frame.map(|b| serde_json::to_string(&b)).transpose()?
         ],
     )?;
     Ok(id)
@@ -526,8 +541,8 @@ impl Project {
             let t = c.transaction()?;
             t.execute("DELETE FROM lang_text WHERE lang = ?1 OR region_id NOT IN (SELECT id FROM region)", [old])?;
             t.execute(
-                "INSERT INTO lang_text (region_id, lang, target_text, target_edited, review)
-                 SELECT region_id, ?1, target_text, target_edited, review FROM region_text",
+                "INSERT INTO lang_text (region_id, lang, target_text, target_edited, review, frame)
+                 SELECT region_id, ?1, target_text, target_edited, review, frame FROM region_text",
                 [old],
             )?;
             t.execute("DELETE FROM lang_output WHERE lang = ?", [old])?;
@@ -548,7 +563,8 @@ impl Project {
                 "UPDATE region_text SET
                    target_text = COALESCE((SELECT l.target_text FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1), ''),
                    target_edited = COALESCE((SELECT l.target_edited FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1), 0),
-                   review = (SELECT l.review FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1)",
+                   review = (SELECT l.review FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1),
+                   frame = (SELECT l.frame FROM lang_text l WHERE l.region_id = region_text.region_id AND l.lang = ?1)",
                 [new],
             )?;
             t.execute(&format!("DELETE FROM stage_output WHERE stage IN {PER_LANGUAGE}"), [])?;
@@ -692,7 +708,11 @@ impl Project {
                     )?;
                 }
                 _ => {
-                    t.execute("UPDATE region_text SET review = ? WHERE region_id = ?", params![r.review, r.id])?;
+                    let frame = r.frame.map(|b| serde_json::to_string(&b)).transpose()?;
+                    t.execute(
+                        "UPDATE region_text SET review = ?, frame = ? WHERE region_id = ?",
+                        params![r.review, frame, r.id],
+                    )?;
                 }
             }
         }
@@ -778,6 +798,9 @@ impl Project {
         f(&mut regions)?;
         for r in &mut regions {
             clamp(&mut r.bbox, &page)?;
+            if let Some(b) = &mut r.style.place {
+                clamp(b, &page)?;
+            }
         }
         if let Some(m) = &mask {
             crate::util::save_png(&self.file("masks", &page), &image::DynamicImage::ImageLuma8(m.clone()))?;

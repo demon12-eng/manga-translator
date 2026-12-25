@@ -38,7 +38,8 @@ use crate::{
 /// - Inpaint 2: marks are erased whole or not at all.
 /// - Typeset 2: line breaks follow docs/LETTERING.md, sizes follow the original.
 /// - Typeset 3: only exclamations or huge lettering get the shout font.
-const VERSIONS: [u32; 5] = [2, 2, 1, 2, 3];
+/// - Typeset 4: joined bubbles are shared out, not lettered over each other.
+const VERSIONS: [u32; 5] = [2, 2, 1, 2, 4];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -59,6 +60,9 @@ pub struct RunOptions {
     pub from: Option<Stage>,
     /// Stop after this stage.
     pub until: Option<Stage>,
+    /// Only clean and letter, with the text as it is, even where it should be
+    /// read or translated again. So an edit always shows at once.
+    pub letter_only: bool,
 }
 
 /// Progress of a novel's translation.
@@ -375,7 +379,7 @@ impl Engine {
             summary: Mutex::default(),
         });
         let last = opt.until.unwrap_or(Stage::Typeset);
-        let result = self.stages(&c, last, &gate).await;
+        let result = self.stages(&c, last, opt.letter_only, &gate).await;
         let egress = json!(gate.egress());
         project.finish_run(run, &egress)?;
         let mut s = std::mem::take(&mut *c.summary.lock().unwrap());
@@ -389,7 +393,11 @@ impl Engine {
         }
     }
 
-    async fn stages(self: &Arc<Self>, c: &Arc<Ctx>, last: Stage, gate: &Arc<NetGate>) -> Result<()> {
+    async fn stages(self: &Arc<Self>, c: &Arc<Ctx>, last: Stage, letter_only: bool, gate: &Arc<NetGate>) -> Result<()> {
+        if letter_only {
+            self.local(c, Stage::Inpaint).await?;
+            return self.local(c, Stage::Typeset).await;
+        }
         self.local(c, Stage::Detect).await?;
         if last >= Stage::Ocr {
             self.local(c, Stage::Ocr).await?;
@@ -1029,6 +1037,90 @@ mod tests {
         assert_eq!(status(&e, &p, &prof), [OK; 5], "a term the page does not use");
         p.set_glossary(&[term("田中")]).unwrap();
         assert_eq!(status(&e, &p, &prof)[2], OLD);
+    }
+
+    /// Two joined bubbles, lettered without any model.
+    #[tokio::test]
+    async fn edits_are_lettered_at_once_and_joined_bubbles_shared_out() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Arc::new(Engine::new(d.path().join("home")).unwrap());
+        let p = Arc::new(Project::create(&d.path().join("p"), &Profile::default()).unwrap());
+        let (w, h) = (700u32, 1000u32);
+        let mut img = image::RgbImage::from_pixel(w, h, image::Rgb([110; 3]));
+        let oval = |x: u32, y: u32, c: (f32, f32), r: f32| {
+            ((x as f32 - c.0) / (90.0 + r)).powi(2) + ((y as f32 - c.1) / (120.0 + r)).powi(2) < 1.0
+        };
+        let (a, b) = ((300.0, 400.0), (420.0, 370.0));
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            if oval(x, y, a, 0.0) || oval(x, y, b, 0.0) {
+                *px = image::Rgb([255; 3]);
+            } else if oval(x, y, a, 3.0) || oval(x, y, b, 3.0) {
+                *px = image::Rgb([0; 3]);
+            }
+        }
+        img.save(p.dir().join("source/0001.png")).unwrap();
+        image::GrayImage::new(w, h).save(p.dir().join("masks/0001.png")).unwrap();
+        let id = p.add_page("source/0001.png", None, (w, h), "x", None).unwrap();
+        let line = |bbox, bubble, text: &str| Region {
+            bubble: Some(bubble),
+            source_text: "いらないわ".into(),
+            target_text: text.into(),
+            ..Region::new(RegionKind::BubbleText, bbox)
+        };
+        let out = |hash: &str| Output {
+            input_hash: hash.into(), model_id: "m".into(), status: "ok".into(), error: None, finished_at: now(),
+        };
+        let regions = [
+            line([265, 330, 70, 140], [210, 280, 180, 240], "Put away the food, I have no appetite."),
+            line([400, 300, 50, 140], [330, 250, 180, 240], "I don't need it."),
+        ];
+        p.commit_detection(id, &regions, &out("d")).unwrap();
+        p.set_output(id, Stage::Ocr, &out("o")).unwrap();
+        p.set_output(id, Stage::Translate, &out("t")).unwrap();
+        let letter = || async {
+            let opt = RunOptions { letter_only: true, ..Default::default() };
+            let s = e.run(p.clone(), opt, CancellationToken::new(), Arc::new(|_| {})).await.unwrap();
+            assert!(s.failed.is_empty(), "{:?}", s.failed);
+            p.regions(id).unwrap()
+        };
+        let auto = letter().await;
+        let (f, g) = (auto[0].frame.unwrap(), auto[1].frame.unwrap());
+        assert!(f[0] + f[2] <= g[0], "side by side: {f:?} {g:?}");
+        assert!(auto.iter().all(|r| r.review.is_none()));
+
+        // The box to read is moved, so the text is out of date; a new size
+        // must show all the same.
+        p.edit(id, "x", |v| {
+            v[1].bbox[0] += 4;
+            v[1].style.size_pt = Some(8.0);
+            Ok(())
+        })
+        .unwrap();
+        let small = letter().await;
+        assert!(small[1].frame.unwrap()[3] < g[3], "{:?} is smaller than {g:?}", small[1].frame);
+        assert_eq!(small[1].target_text, "I don't need it.");
+        assert_eq!(p.output(id, Stage::Ocr).unwrap().unwrap().input_hash, "o", "nothing is read again");
+
+        // Moved by the user: the lettering is there, at its size, and stays.
+        let place = [30, 700, g[2], g[3]];
+        p.edit(id, "x", |v| {
+            v[1].style.size_pt = None;
+            v[1].style.place = Some(place);
+            Ok(())
+        })
+        .unwrap();
+        for _ in 0..2 {
+            let moved = letter().await;
+            assert_eq!((moved[1].frame, moved[1].review.clone()), (Some(place), None));
+        }
+        let page = image::open(p.dir().join("output/0001.png")).unwrap().into_luma8();
+        // White on the grey page, black in the bubble.
+        let ink = |b: [i32; 4], paper: u8| {
+            (b[1]..b[1] + b[3]).flat_map(|y| (b[0]..b[0] + b[2]).map(move |x| (x, y)))
+                .filter(|&(x, y)| page.get_pixel(x as u32, y as u32)[0].abs_diff(paper) > 60)
+                .count()
+        };
+        assert!(ink(place, 110) > 100 && ink(g, 255) == 0, "{} {}", ink(place, 110), ink(g, 255));
     }
 
     /// A chat server that "translates" by prefixing, and leaves out the first

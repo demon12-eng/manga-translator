@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Move the lettering**: on the **Translated** page, drag a box to move its
+  text, and pull its corners to give the text more or less room. The text to
+  read and erase stays where it was; to change that, use the **Original** page.
+  **Back to automatic** undoes it for one line.
+- Fixed: after a box had been moved, the page was no longer lettered again, so
+  a new text size, font or colour seemed to do nothing. Every edit now shows
+  at once.
+- Fixed: lines in joined or overlapping bubbles and boxes were lettered over
+  each other. Each now keeps to its own part.
+- A typed text size is saved after a short pause, so "25" is not first tried
+  as "2". A size too large for its space now says so.
+- Pages lettered by an earlier version are lettered again when they are opened,
+  or all at once with **Translate all**. Nothing is translated again.
+
 ## 0.1.4 (2026-12-24)
 
 - **Story check (optional)**: Japanese often leaves out who is meant, and the

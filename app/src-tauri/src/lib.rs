@@ -408,6 +408,7 @@ fn edit_regions(app: State<App>, page: i64, label: String, regions: Vec<Region>)
                     // Bookkeeping the front end does not own.
                     r.ocr_conf = if r.source_edited { None } else { o.ocr_conf };
                     r.bubble = o.bubble;
+                    r.frame = o.frame;
                 }
                 None => {
                     r.id = 0;
@@ -455,6 +456,8 @@ struct RunRequest {
     pages: Option<Vec<i64>>,
     from: Option<Stage>,
     until: Option<Stage>,
+    #[serde(default)]
+    letter_only: bool,
 }
 
 #[tauri::command]
@@ -465,7 +468,7 @@ async fn run_pipeline(handle: AppHandle, app: State<'_, App>, req: RunRequest) -
     let on = Arc::new(move |e: Event| {
         let _ = h.emit("run", &e);
     });
-    let opt = RunOptions { pages: req.pages, from: req.from, until: req.until };
+    let opt = RunOptions { pages: req.pages, from: req.from, until: req.until, letter_only: req.letter_only };
     app.engine.run(p, opt, j.1.clone(), on).await.map_err(chain)
 }
 

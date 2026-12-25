@@ -526,11 +526,13 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
         }
         let note = sfx && profile.style.sfx == SfxPolicy::Annotate;
         let area = match (sfx, note) {
+            // Where the user put it.
+            _ if r.style.place.is_some() => Area::rect(r.style.place.unwrap().map(|v| v as f32)),
             (_, true) => beside(&regions, i, set.min_size_pt * per_pt, w, h),
             (true, _) => widened(&regions, i, &panels, w, h),
             _ => bubble_area(&img, &regions, i, 1.0).unwrap_or_else(|| widened(&regions, i, &panels, w, h)),
         };
-        let loose = if sfx { None } else { bubble_area(&img, &regions, i, 0.35) };
+        let loose = if sfx || r.style.place.is_some() { None } else { bubble_area(&img, &regions, i, 0.35) };
         let scale = if r.style.size_pt.is_some() { 1.0 } else { loud[i] };
         let font = role_font(set, r.kind, note, is_shout(&r.source_text, scale));
         let mut style = Style {
@@ -602,15 +604,32 @@ pub fn typeset(project: &Project, page: &Page, profile: &Profile, ts: &mut Types
     }
     for r in &mut regions {
         r.review = None;
+        r.frame = None;
     }
     for (j, l) in jobs.iter().zip(&laid) {
         ts.draw(&mut img, l);
+        let r = &mut regions[j.index];
+        r.frame = Some(r.style.place.unwrap_or_else(|| frame(l, w, h)));
         if !l.fits {
-            regions[j.index].review = Some("The text does not fit, even at the smallest size.".into());
+            let why = match r.style.size_pt {
+                Some(_) => "The text is larger than its space at this size.",
+                None => "The text does not fit, even at the smallest size.",
+            };
+            r.review = Some(why.into());
         }
     }
     util::save_png(&project.file("output", page), &DynamicImage::ImageRgb8(img))?;
     Ok(regions)
+}
+
+/// The box around a layout, with a little air, so that the same text still
+/// fits at the same size when the box is moved.
+fn frame(l: &Layout, w: u32, h: u32) -> [i32; 4] {
+    let (dx, dy) = (l.size * 0.15, l.size * 0.05);
+    let b = [l.bbox[0] - dx, l.bbox[1] - dy, l.bbox[0] + l.bbox[2] + dx, l.bbox[1] + l.bbox[3] + dy];
+    let (x0, y0) = (b[0].floor().max(0.0) as i32, b[1].floor().max(0.0) as i32);
+    let (x1, y1) = ((b[2].ceil() as i32).min(w as i32), (b[3].ceil() as i32).min(h as i32));
+    [x0, y0, (x1 - x0).max(1), (y1 - y0).max(1)]
 }
 
 /// Whether the area is light, and whether it is one flat colour.
@@ -633,26 +652,38 @@ fn surroundings(img: &RgbImage, a: &Area) -> (bool, bool) {
     (at(50) >= 120, at(95) - at(5) < 24)
 }
 
-/// The inside of the region's bubble, shared fairly if it holds several regions.
-/// `margin` scales the usual distance to the outline.
+/// Everything inside the outline of the region's bubble.
+fn bubble_inside(img: &RgbImage, r: &Region) -> Option<Area> {
+    let bubble = r.bubble?;
+    let (w, h) = img.dimensions();
+    let seed = rect(&r.bbox, 0, w, h);
+    Some(
+        Area::bubble(img, seed, rect(&bubble, 2, w, h), middle_colour(img, seed))
+            .unwrap_or_else(|| Area::ellipse(bubble.map(|v| v as f32))),
+    )
+}
+
+/// The inside of the region's bubble, shared fairly if it holds several regions
+/// or runs into another bubble. `margin` scales the usual distance to the outline.
 fn bubble_area(img: &RgbImage, regions: &[Region], i: usize, margin: f32) -> Option<Area> {
     let r = &regions[i];
     let bubble = r.bubble?;
-    let (w, h) = img.dimensions();
-    let bounds = rect(&bubble, 2, w, h);
-    let seed = rect(&r.bbox, 0, w, h);
-    let bg = middle_colour(img, seed);
     let side = bubble[2].min(bubble[3]) as f32;
-    let full = Area::bubble(img, seed, bounds, bg)
-        .unwrap_or_else(|| Area::ellipse([bubble[0], bubble[1], bubble[2], bubble[3]].map(|v| v as f32)));
+    let full = bubble_inside(img, r)?;
+    // Joined bubbles have no outline between them, so each one's inside
+    // reaches into the other.
+    let joined = |o: &Region| {
+        o.bubble.is_some_and(|b| detect::intersection(&corners(&bubble), &corners(&b)) > 0.0)
+            && bubble_inside(img, o).is_some_and(|a| a.shared(&full) > 0.05)
+    };
+    let others: Vec<usize> = (0..regions.len())
+        .filter(|&k| k != i && !regions[k].skip && (regions[k].bubble == r.bubble || joined(&regions[k])))
+        .collect();
     let mut area = full.inset(side * 0.06 * margin, side * 0.04 * margin);
     let me = corners(&r.bbox);
     let mid = |b: &[f32; 4]| ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-    for (k, o) in regions.iter().enumerate() {
-        if k == i || o.bubble != r.bubble || o.skip {
-            continue;
-        }
-        let other = corners(&o.bbox);
+    for k in others {
+        let other = corners(&regions[k].bbox);
         let (a, b) = (mid(&me), mid(&other));
         let mut keep = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
         // Cut across the axis on which the two are further apart.

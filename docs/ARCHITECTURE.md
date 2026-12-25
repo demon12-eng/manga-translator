@@ -40,6 +40,13 @@ of the new one brought back. Detection, OCR and cleaning are shared.
 Migration 5 adds the tables of the story check (see below) and
 `character.drafted`. `novel.db` gets the same tables in its migration 2.
 
+Migration 6 adds `region_text.frame` and `lang_text.frame`: the box around each
+line's finished lettering, which the editor shows on the translated page.
+Moving it sets `style.place`, which only the typeset step uses; `region.bbox`
+stays the text to read and erase. After an edit the app runs with
+`letter_only`: clean and letter with the text as it is, even where it is due to
+be read or translated again.
+
 ## Book projects (novels)
 
 ```text

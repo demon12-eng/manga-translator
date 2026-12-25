@@ -114,7 +114,9 @@ editor you can:
   are redone too; your own edits are kept;
 - switch between the original, cleaned and translated page;
 - fix the Japanese or the translation of any bubble (the page is re-lettered at once);
-- move, resize, draw (`R`) or delete boxes, and drag rows to change the reading order;
+- on the **Translated** page, drag a box to move its lettering or pull its corners to resize
+  it; on the **Original** page, move, resize, draw (`R`) or delete the boxes of text to read
+  and erase; drag rows to change the reading order;
 - paint (`B`) or erase (`E`) the lettering mask where the cleaner missed text or took too much;
 - change a bubble's font, size, alignment or colour, or ask for a new translation;
 - keep a glossary and character sheet, with suggestions from the model;

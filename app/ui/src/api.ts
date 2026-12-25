@@ -24,6 +24,8 @@ export interface RegionStyle {
   outline?: Rgb | null;
   bold?: boolean | null;
   italic?: boolean | null;
+  /** The box the user put the lettering in. */
+  place?: Box | null;
 }
 
 export interface Region {
@@ -43,6 +45,8 @@ export interface Region {
   target_edited: boolean;
   style: RegionStyle;
   review: string | null;
+  /** Around the finished lettering. */
+  frame: Box | null;
   issues?: string[];
 }
 
@@ -358,7 +362,7 @@ export const api = {
   setMask: (page: number, png: string) => invoke<void>("set_mask", { page, png }),
   undo: (redo: boolean) => invoke<[number, string] | null>("undo", { redo }),
   undoState: () => invoke<{ undo: string | null; redo: string | null }>("undo_state"),
-  run: (req: { pages?: number[] | null; from?: Stage | null; until?: Stage | null }) =>
+  run: (req: { pages?: number[] | null; from?: Stage | null; until?: Stage | null; letter_only?: boolean }) =>
     invoke<Summary>("run_pipeline", { req }),
   cancel: () => invoke<void>("cancel"),
   retranslate: (page: number, region: number) => invoke<string>("retranslate", { page, region }),

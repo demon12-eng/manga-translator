@@ -146,6 +146,22 @@ impl Area {
         i >= 0.0 && self.rows.get(i as usize).copied().flatten().is_some_and(|(l, h)| x >= l && x < h)
     }
 
+    /// How much of the smaller of two areas lies in both, 0 to 1.
+    pub fn shared(&self, o: &Area) -> f32 {
+        let size = |a: &Area| a.rows.iter().flatten().map(|r| r.1 - r.0).sum::<f32>();
+        let both: f32 = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let k = usize::try_from(self.y0 as i64 + i as i64 - o.y0 as i64).ok()?;
+                let ((a, b), (c, d)) = ((*r)?, o.rows.get(k).copied().flatten()?);
+                Some((b.min(d) - a.max(c)).max(0.0))
+            })
+            .sum();
+        both / size(self).min(size(o)).max(1.0)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rows.iter().all(Option::is_none)
     }

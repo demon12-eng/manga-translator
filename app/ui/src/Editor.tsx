@@ -194,11 +194,12 @@ export default function Editor({
 
   /** Runs the pipeline; true if it finished without being stopped. */
   async function run(
-    opts: { pages?: number[] | null; from?: Stage | null; until?: Stage | null } = {},
+    opts: { pages?: number[] | null; from?: Stage | null; until?: Stage | null; letter_only?: boolean } = {},
     prefix = "",
   ): Promise<boolean> {
     setError(null);
-    const p = await api.plan(project.profile).catch(() => null);
+    // Lettering an edit must not ask for the translation model.
+    const p = opts.letter_only ? null : await api.plan(project.profile).catch(() => null);
     if (p?.missing.length) {
       const ok = await ask(
         `This profile needs models that are not downloaded yet:\n\n${p.missing.join("\n")}\n\nOpen Settings → Models to download them?`,
@@ -244,7 +245,7 @@ export default function Editor({
     if (job.current || !later.current.size) return;
     const pages = [...later.current];
     later.current.clear();
-    run({ pages });
+    run({ pages, letter_only: true });
   }
 
   async function translateAll() {
@@ -281,10 +282,10 @@ export default function Editor({
     const [fresh] = await Promise.all([loadPages(), loadUndo(), loadRegions(pageRef.current?.id ?? null)]);
     // Last, since the panel then moves on to the next line, maybe on another page.
     await story.reload();
-    letter(fresh.filter((p) => changed.includes(p.id) && onlyQuick(p)).map((p) => p.id));
+    letter(fresh.filter((p) => changed.includes(p.id) && toLetter(p)).map((p) => p.id));
   }
 
-  /** Saves regions; redoes lettering at once when nothing slow is out of date. Returns the saved regions. */
+  /** Saves regions and letters the page again. Returns the saved regions. */
   async function commit(next: Region[], label: string): Promise<Region[] | null> {
     if (!page) return null;
     setRegions(next);
@@ -298,13 +299,13 @@ export default function Editor({
     }
   }
 
-  /** Reloads after an edit and redoes the page at once if only quick local steps are out of date. */
+  /** Reloads after an edit and letters the page again, so the edit shows at once. */
   async function afterEdit(id: number) {
     await loadUndo();
     const [fresh, saved] = await Promise.all([loadPages(), loadRegions(id)]);
     story.reload().catch(fail);
     const pg = fresh.find((p) => p.id === id);
-    if (pg && onlyQuick(pg)) letter([id]);
+    if (pg && toLetter(pg)) letter([id]);
     return saved;
   }
 
@@ -382,6 +383,21 @@ export default function Editor({
   });
 
   const shownLayer: Layer = layer ?? (page && page.status[4] !== "none" ? "output" : "original");
+  /** On the translated page a box holds the lettering; elsewhere, the text to read and erase. */
+  const moves = (r: Region) => shownLayer === "output" && !r.skip && !!(r.style.place ?? r.frame);
+  const boxOf = useCallback(
+    (r: Region) => (shownLayer === "output" && !r.skip && (r.style.place ?? r.frame)) || r.bbox,
+    [shownLayer],
+  );
+  // Pages lettered by an earlier version do not say where the lettering went.
+  const relettered = useRef(new Set<number>());
+  useEffect(() => {
+    if (!page || relettered.current.has(page.id) || !toLetter(page)) return;
+    if (regions.some((r) => r.page_id === page.id && r.target_text && !r.skip && !r.frame)) {
+      relettered.current.add(page.id);
+      letter([page.id]);
+    }
+  }, [page, regions]);
   const image = useMemo(() => {
     if (!page) return null;
     if (shownLayer === "output" && page.status[4] !== "none") return projectFile("output", page.seq, "png", page.version);
@@ -621,6 +637,7 @@ export default function Editor({
               showMask={showMask}
               showBoxes={showBoxes}
               regions={regions}
+              boxOf={boxOf}
               selected={selected}
               tool={tool}
               brush={brush}
@@ -630,8 +647,10 @@ export default function Editor({
               }}
               onBox={(id, bbox) =>
                 commit(
-                  regions.map((r) => (r.id === id ? { ...r, bbox } : r)),
-                  "Move region",
+                  regions.map((r) =>
+                    r.id !== id ? r : moves(r) ? { ...r, style: { ...r.style, place: bbox } } : { ...r, bbox },
+                  ),
+                  regions.some((r) => r.id === id && moves(r)) ? "Move lettering" : "Move region",
                 )
               }
               onCreate={(bbox) => {
@@ -652,6 +671,7 @@ export default function Editor({
                   target_edited: false,
                   style: {},
                   review: null,
+                  frame: null,
                 };
                 const old = new Set(regions.map((x) => x.id));
                 setSelected(null);
@@ -732,7 +752,7 @@ export default function Editor({
                     await loadRegions(page.id);
                     await loadUndo();
                     setStatus("New translation ready.");
-                    run({ pages: [page.id], until: "typeset" });
+                    letter([page.id]);
                   } catch (e) {
                     fail(e);
                     setStatus("");
@@ -856,9 +876,9 @@ const REDO: Record<Stage, string> = {
   typeset: "Lettering",
 };
 
-/** Text is up to date, so an edit needs only cleaning and lettering. */
-function onlyQuick(p: PageInfo): boolean {
-  return p.status.slice(0, 3).every((s) => s === "ok") && p.status[4] !== "none" && p.status.slice(3).some((s) => s !== "ok");
+/** The page has been lettered before, and its cleaning or lettering is out of date. */
+function toLetter(p: PageInfo): boolean {
+  return p.status[4] !== "none" && p.status.slice(3).some((s) => s !== "ok");
 }
 
 /** Page numbers as short ranges: 1, 2, 3, 5 → "1-3, 5". */

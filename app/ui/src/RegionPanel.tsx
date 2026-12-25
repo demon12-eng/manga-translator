@@ -204,15 +204,7 @@ function Details({
             <option key={f}>{f}</option>
           ))}
         </select>
-        <input
-          type="number"
-          min={4}
-          max={96}
-          placeholder="auto pt"
-          style={{ width: 74 }}
-          value={s.size_pt ?? ""}
-          onChange={(e) => onStyle({ size_pt: e.target.value ? Number(e.target.value) : null })}
-        />
+        <SizeField value={s.size_pt ?? null} onChange={(size_pt) => onStyle({ size_pt })} />
         <select
           value={s.align ?? ""}
           onChange={(e) => onStyle({ align: (e.target.value || null) as RegionStyle["align"] })}
@@ -239,7 +231,55 @@ function Details({
           </button>
         )}
       </div>
+      {!r.skip && (r.style.place ?? r.frame) && (
+        <span className="small muted">
+          On the translated page, drag the box to move the text and pull its corners to give it more or less room.{" "}
+          {s.place && (
+            <button className="link small" onClick={() => onStyle({ place: null })}>
+              Back to automatic
+            </button>
+          )}
+        </span>
+      )}
     </div>
+  );
+}
+
+const MIN_PT = 4;
+const MAX_PT = 96;
+
+/** Text size; empty means automatic. Saved after a short pause, so "25" is not first tried as "2". */
+function SizeField({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+  const [text, setText] = useState(value == null ? "" : String(value));
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  useEffect(() => setText(value == null ? "" : String(value)), [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const save = (t: string) => {
+    clearTimeout(timer.current);
+    const n = t === "" ? null : Number(t);
+    if (n === value || (n != null && !(n >= MIN_PT && n <= MAX_PT))) return;
+    latest.current(n);
+  };
+  return (
+    <input
+      type="number"
+      min={MIN_PT}
+      max={MAX_PT}
+      placeholder="auto pt"
+      title="Text size in points; empty for automatic"
+      style={{ width: 74 }}
+      value={text}
+      onChange={(e) => {
+        const t = e.target.value;
+        setText(t);
+        clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => save(t), 500);
+      }}
+      onBlur={() => save(text)}
+      onKeyDown={(e) => e.key === "Enter" && save(text)}
+    />
   );
 }
 
