@@ -25,6 +25,58 @@ using your own API key.
 Every step saves its result in the project folder with a hash of its inputs, so
 a run can be stopped and continued, and an edit redoes only what depends on it.
 
+## Local or cloud: cost, speed and accuracy
+
+The translation step can run on your own computer for free, or use a cloud model
+with your own API key. This is the same Japanese chapter (26 pages, 131 lines of
+text) translated into English three ways, measured on 24 December 2026:
+
+| | Local: PLaMo 8B | Local: PLaMo 8B + [Story check](#story-check) | Cloud: Claude Opus 5.6 |
+| --- | --- | --- | --- |
+| **Cost** | Free (under $0.01 of electricity) | Free (under $0.01 of electricity) | **$0.18** |
+| **Time** | 1 min | 7 min | **23 s** |
+| **Tokens read** | 30,129 | 87,112 | 33,230 |
+| **Tokens written** | 1,153 | 6,041 | 2,584 |
+| **Lines about the right person** | 95% (124 of 131) | 98% (129 of 131), after picking from the suggestions | 100% (131 of 131) |
+| **Text leaves your computer** | No | No | Yes, the recognised text (no pictures) |
+
+**For 100 chapters** of that size (26 pages each, 2,600 pages in all):
+
+| | Local: PLaMo 8B | Local: PLaMo 8B + Story check | Cloud: Claude Opus 5.6 |
+| --- | --- | --- | --- |
+| **Cost** | About $0.04 of electricity | About $0.30 of electricity | **About $18** |
+| **Time** | About 1 h 40 min | About 11 h 30 min | **About 40 min** |
+
+> **In short:** on a laptop with an RTX 4060 (8 GB) and 16 GB of memory, Opus 5.6
+> costs about 60 times as much as local translation with Story check, and is
+> about 18 times faster. Against local translation alone it is about 2.6 times
+> faster and costs several hundred times as much, because local costs almost
+> nothing.
+
+**Read these numbers with care:**
+
+- **One chapter, one run each.** Other books, languages and computers will
+  differ. A slower graphics card, or none, makes the local columns much slower.
+- **"Accuracy" here means one thing only:** whether each line is about the right
+  person ("his" or "her", "I" or "they"), a common mistake from Japanese.
+  It is not a score for style, names or overall quality. No professional
+  translator took part: Claude Opus 5.6, one of the models compared, compared
+  the lines with the original, so its own score may be flattering.
+- **This chapter was also used while Story check was being developed**, which
+  helps its score. On four unseen, deliberately tricky test chapters (207
+  lines), PLaMo alone had 86% of lines about the right person, and 95% after
+  taking Story check's first suggestions with the cast list confirmed. Opus was not run on those.
+- **Only the translation step is counted.** Finding, reading, cleaning and
+  lettering the text always run on your computer; for this chapter they added
+  about a minute. The models' one-time downloads (4.9 GB for PLaMo and
+  6.5 GB for Story check's Gemma) are not counted either.
+- **Prices change.** The cloud cost uses Anthropic's price on that day ($4 per
+  million tokens read, $20 per million written). Electricity is an estimate: 150 W
+  for the whole laptop at $0.17 per kWh.
+
+To use Opus, copy the *Cloud translation* profile and set its translation model to
+`claude-opus-5-6`; the profile comes with Claude Sonnet 5.5.
+
 ## Desktop app
 
 Building needs Rust 1.94 or newer, Node.js 20 or newer and, on Windows, the
