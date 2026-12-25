@@ -2739,7 +2739,7 @@ checksum = "e20f57f9918e5bd7bc58c22cdd70a6afc7375d4dd9683af5f2b34bd3d2bba619"
 
 [[package]]
 name = "manga-translator"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2875,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "mt-backends"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "mt-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -2918,7 +2918,7 @@ dependencies = [
 
 [[package]]
 name = "mt-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "mt-models"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2975,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "mt-typeset"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "cosmic-text",
  "hypher",

@@ -16,7 +16,7 @@ this file with every push.
 | macOS and Linux | Packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
 | Languages | Comics from 15 source languages (manga-ocr for Japanese, PaddleOCR for the rest), 28 targets; several languages per project. |
 | Novels | Book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML and scanned pages (`novel/scan.rs`: page layout, columns, paragraph rebuilding; `Engine::read_scans`), export EPUB/DOCX/TXT/MD/HTML. |
-| Story check | Optional second model that finds lines about the wrong person (`crates/core/src/story*`, `StoryPanel.tsx`, `mtl story`). English targets only. The method was tuned and tested in scripts with the real model on Japanese comics (final test: four unseen, made-up chapters, 207 lines, genders confirmed; 21 of 29 wrong lines listed, 18 of them right at once, 8 of 8 recommended right, 6 of 27 listed lines were fine); the app's port of it is tested against stand-in servers. |
+| Story check | Optional second model that finds lines about the wrong person (`crates/core/src/story*`, `StoryPanel.tsx`, `mtl story`). English targets only. The method was tuned and tested in scripts with the real model on Japanese comics (final test: four unseen, made-up chapters, 207 lines, genders confirmed; 21 of 29 wrong lines listed, 18 of them right at once, 8 of 8 recommended right, 6 of 27 listed lines were fine); the app itself then ran it with the real model on two real chapters, see below. |
 
 ### Verified on the development machine
 
@@ -61,14 +61,26 @@ for llama.cpp).
   home screen choice, new book, novel editor, translate with progress,
   Languages dialog, export with several languages and bilingual.
 
+- Story check in a GitHub build just before 0.1.4, on a Windows laptop with an RTX 4060 (8 GB)
+  and 16 GB of memory, through `mtl`: a 26-page Japanese chapter (131 lines)
+  was read, translated and lettered in under 5 minutes, and checked in 6. All
+  six known lines about the wrong person were listed and nothing else; both
+  recommended ones were right. That chapter was also used while the method was
+  being developed, so the unseen test above is the fair measure.
+  A second chapter (22 pages, 88 lines): 7 lines listed, 3 of them real
+  mistakes with the right fix, 4 that were fine, none recommended, and one known
+  mistake missed. The check was killed after 2 of 16 pages: the model server
+  ended with it, the next run did the other 14, and a third had nothing to do.
+- One comparison with a cloud model (same chapter, text only): Claude Opus 5.6
+  got the same six lines right in one pass, 33,230 tokens in and 2,584 out,
+  $0.18, 23 seconds.
+
 ### Not verified yet
 
-- **Story check with the real model, in the app**: the prompts and rules were
-  tested in scripts with Gemma 4 12B; the app's own run of them was not. Open
-  points: novels and languages other than Japanese, long books (the notes'
-  reply is limited to 1,800 tokens, so a large cast may not fit), and the 8.5 GB
-  `min_memory_gb`, which is an estimate from the file size. The registry entry
-  still needs the structure check (docs/SECURITY.md).
+- **Story check**: novels and languages other than Japanese; long books (the
+  notes' reply is limited to 1,800 tokens, so a large cast may not fit); and
+  the check started from the app's window with the real model (the command line
+  was used on the test laptop, the window with stand-in data).
 - Local release builds (`scripts/release.ps1`) rewrite the user-profile path to
   `~` in compiler output and stop if a user path is still in an exe; builds
   from before 0.1.3's rebuild (Steam 0.1.1-0.1.3, Store 0.1.0) contained the

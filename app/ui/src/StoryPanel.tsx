@@ -317,9 +317,9 @@ export default function StoryPanel({
   );
 }
 
-/** Measured: 9 to 10 minutes per 100 lines. */
+/** Measured: 5 to 10 minutes per 100 lines; the slower pace, so nobody waits longer than told. */
 function time(lines: number) {
-  return minutes(lines / 10);
+  return `up to ${minutes(lines / 10)}`;
 }
 
 function minutes(n: number) {
@@ -658,7 +658,7 @@ export function StoryQuestion({ onClose, onError }: { onClose: (check: boolean) 
         const need = all.filter((m) => s.missing.includes(m.id));
         const bytes = need.reduce((a, m) => a + m.size, 0);
         const what = need.length ? `One download first: ${size(bytes)} (${need.map((m) => m.name).join(", ")}). ` : "Nothing to download. ";
-        setCost(`${what}It runs on this computer and takes about 10 minutes per 100 lines on a laptop graphics card with 8 GB.`);
+        setCost(`${what}It runs on this computer and takes 5 to 10 minutes per 100 lines on a laptop graphics card with 8 GB.`);
       })
       .catch(() => {});
   }, []);
