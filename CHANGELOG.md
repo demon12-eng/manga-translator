@@ -26,6 +26,9 @@
   second model drafts what is missing and never replaces what you wrote.
   Pages already translated stay up to date.
 - `mtl story <project>` runs the check from the command line.
+- On laptops with both a built-in graphics chip and a graphics card, the app
+  named the built-in chip and judged by its memory whether a model fits. It now
+  goes by the card that does the work.
 - **About** (Settings): version, links to the source code, releases, problem
   reports, privacy policy and licences, and what to expect: speed depends on
   your computer, and machine translations can be wrong.

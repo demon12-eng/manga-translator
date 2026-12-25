@@ -120,6 +120,21 @@ fn parse_devices(out: &str) -> Vec<Gpu> {
         .collect()
 }
 
+impl Gpu {
+    /// Whether this looks like a chip built into the processor. It borrows
+    /// main memory, so it can report more free than a real card.
+    fn built_in(&self) -> bool {
+        let n = self.name.replace("(R)", "").replace("(TM)", "");
+        let card = ["NVIDIA", "Radeon RX", "Radeon Pro", "Arc A", "Arc B", "Arc Pro"].iter().any(|c| n.contains(c));
+        !card && (n.contains("Radeon") || n.contains("Intel"))
+    }
+}
+
+/// The card llama.cpp uses: it skips built-in chips when there is a real card.
+fn main_gpu(all: Vec<Gpu>) -> Option<Gpu> {
+    all.into_iter().max_by_key(|g| (!g.built_in(), g.free_mib))
+}
+
 pub async fn list_gpus(exe: &Path) -> Vec<Gpu> {
     let run = command(exe).arg("--list-devices").output();
     match tokio::time::timeout(Duration::from_secs(15), run).await {
@@ -138,7 +153,7 @@ pub fn free_ram_mib() -> u64 {
 pub async fn check_memory(exe: &Path, need_gb: f32, use_gpu: bool) -> Result<String> {
     let need = (need_gb * 1024.0) as u64;
     let ram = free_ram_mib();
-    let gpu = if use_gpu { list_gpus(exe).await.into_iter().max_by_key(|g| g.free_mib) } else { None };
+    let gpu = if use_gpu { main_gpu(list_gpus(exe).await) } else { None };
     if let Some(g) = &gpu {
         if g.free_mib >= need {
             return Ok(format!("{} ({} MiB free)", g.name, g.free_mib));
@@ -334,5 +349,19 @@ mod tests {
             parse_devices(out),
             vec![Gpu { name: "AMD Radeon RX 6900 XT".into(), total_mib: 16368, free_mib: 15569 }]
         );
+    }
+
+    #[test]
+    fn a_real_card_is_preferred_to_a_built_in_chip() {
+        let out = "Available devices:\n  Vulkan0: NVIDIA GeForce RTX 4060 Laptop GPU (7957 MiB, 7189 MiB free)\n  Vulkan1: AMD Radeon(TM) 890M Graphics (7972 MiB, 7573 MiB free)\n";
+        assert_eq!(main_gpu(parse_devices(out)).unwrap().name, "NVIDIA GeForce RTX 4060 Laptop GPU");
+        let gpu = |name: &str| Gpu { name: name.into(), total_mib: 1, free_mib: 1 };
+        for card in ["AMD Radeon RX 6900 XT", "Intel(R) Arc(TM) A770 Graphics", "Apple M3", "NVIDIA GeForce GTX 1060"] {
+            assert!(!gpu(card).built_in(), "{card}");
+        }
+        for chip in ["AMD Radeon(TM) Graphics", "AMD Radeon 780M Graphics", "Intel(R) UHD Graphics 770", "Intel(R) Arc(TM) 140V GPU (16GB)"] {
+            assert!(gpu(chip).built_in(), "{chip}");
+        }
+        assert_eq!(main_gpu(vec![gpu("Intel(R) UHD Graphics 770")]).unwrap().name, "Intel(R) UHD Graphics 770");
     }
 }
