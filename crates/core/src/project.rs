@@ -898,6 +898,7 @@ impl Project {
             c.drafted.clear();
             c.speech.clear();
             c.proof.clear();
+            c.proof_line.clear();
         }
         Ok(v)
     }

@@ -170,8 +170,8 @@ function StoryCheck() {
     <div className="card">
       <p className="muted" style={{ margin: 0 }}>
         The original often leaves out who is meant, and the translation then guesses. In the story check a second model
-        reads the story and lists the lines that seem to name the wrong person, such as “his” where it should be “her”.
-        You decide about each one. It always runs on this computer, works for translations into English, and needs its own
+        reads the story and lists the lines that may be about someone else, such as “his” where it could be “her”. You
+        choose for each one. It always runs on this computer, works for translations into English, and needs its own
         model (6.5 GB, asked before downloading). On a laptop graphics card with 8 GB it takes about 5 minutes per 100
         lines. It was tested with Japanese; other languages are experimental.
       </p>

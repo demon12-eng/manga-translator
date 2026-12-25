@@ -128,7 +128,10 @@ for llama.cpp).
   works: open every word that names a person, let the model fill it in from the
   original twice, and let it judge the versions side by side twice. Its answer
   on he or she is only as good as the notes, so a gender is a guess until a word
-  in the text or the user settles it, and nothing is recommended on a guess.
+  in the text or the user settles it, and the word is shown with its line
+  because it can be about someone else. About four of five lines are only worth
+  a look, so the list asks a question instead of correcting. Recommended is rare
+  on purpose.
   Replies are kept, so confirming a guess needs no model. Drafted names are not
   forced on PLaMo or Hy-MT2 and are not part of the translate hash.
 - **Edits.** Regions the user drew, moved, skipped or restyled survive a new

@@ -14,6 +14,7 @@
 
 mod ask;
 mod check;
+pub mod grammar;
 mod notes;
 pub mod run;
 pub mod store;

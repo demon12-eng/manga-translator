@@ -8,6 +8,10 @@ use super::words::{
     Person::{self, *},
 };
 
+/// Whether any suggestion is recommended. Without it there is no badge and no
+/// "Use all recommended": every one of them is only worth a look.
+pub const RECOMMEND: bool = true;
+
 /// Both passes must be this sure before "it" becomes a person, or "master"
 /// becomes "mistress".
 const SURE: f32 = 0.95;
@@ -46,12 +50,11 @@ pub struct Case<'a> {
     /// What the judge chose each time, with he and she put right by the notes;
     /// `None` if there was no usable answer.
     pub judged: [Option<Person>; 2],
-    /// Both times the judge named the same person, whose gender is settled.
-    pub sure: bool,
+    /// He or she, if both times the judge named the same person from the notes
+    /// and that person's gender is settled.
+    pub settled: Option<Person>,
     /// The word for each person.
     pub words: &'a BTreeMap<Person, String>,
-    /// Whom the line's other subject words name.
-    pub subjects: &'a [Person],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,26 +108,45 @@ pub fn verdict(c: &Case) -> Verdict {
         (if most >= 2 && j1 != j2 { Status::Check } else { Status::Dismissed }, best)
     };
 
-    // He or she is never recommended on a guess.
-    if status == Status::Recommend && (best.is_gendered() || c.form.is_title()) && !c.sure {
-        status = Status::Check;
-    }
-    // "I ... me" in one line is never right.
-    let object = c.words.get(&best).is_some_and(|w| Form::Object.words().contains(&w.as_str()));
-    if status == Status::Recommend && matches!(best, I | You) && object && c.subjects.contains(&best) {
+    // Recommended only if all four answers mean the same third person, by name
+    // and with a settled gender, or a thing. I, you, we and they never are.
+    let certain = votes.len() == 4
+        && if best == It {
+            votes.iter().all(|v| *v == It)
+        } else {
+            best.is_gendered() && c.settled == Some(best) && votes.iter().all(|v| v.is_gendered())
+        };
+    if status == Status::Recommend && !certain {
         status = Status::Check;
     }
 
     let word = |p: &Person| c.words.get(p).cloned();
     let mut others: Vec<String> =
         voted.iter().filter(|p| **p != c.old && **p != best && **p != It).filter_map(word).collect();
-    if best.is_gendered() && !c.sure {
+    if best.is_gendered() && c.settled.is_none() {
         if let Some(w) = word(if best == He { &She } else { &He }).filter(|w| !others.contains(w)) {
             others.insert(0, w);
         }
     }
     others.truncate(2);
     Verdict { status, best, others }
+}
+
+/// The verdict on a whole line, from those on its doubtful words with the
+/// person each will name. All that are not dismissed are changed together, so
+/// one that is only worth a look makes the line so.
+pub fn line_status(current: &str, words: &[(Status, Person)]) -> Status {
+    let mut left = words.iter().filter(|w| w.0 != Status::Dismissed).peekable();
+    if left.peek().is_none() {
+        return Status::Dismissed;
+    }
+    // "His wife" cannot become "her wife" by the pronoun alone.
+    let couple = current.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "wife" | "husband"));
+    if RECOMMEND && left.all(|(s, p)| *s == Status::Recommend && !(couple && p.is_gendered())) {
+        Status::Recommend
+    } else {
+        Status::Check
+    }
 }
 
 #[cfg(test)]
@@ -154,11 +176,11 @@ mod tests {
     }
 
     /// A verdict on the first open word of a line.
-    fn rule(line: &str, passes: [(Person, f32); 2], judged: [Option<Person>; 2], sure: bool, subjects: &[Person]) -> (Status, Person, String) {
+    fn rule(line: &str, passes: [(Person, f32); 2], judged: [Option<Person>; 2], settled: Option<Person>) -> (Status, Person, String) {
         let m = mask(line);
         let (j, form, word) = slots(&m).next().unwrap();
         let old = person(word).unwrap();
-        let v = verdict(&Case { old, form, passes, judged, sure, words: &variants(&m, j), subjects });
+        let v = verdict(&Case { old, form, passes, judged, settled, words: &variants(&m, j) });
         (v.status, v.best, v.others.join(" "))
     }
 
@@ -167,43 +189,67 @@ mod tests {
         use Status::*;
         let p = |a, b| [(a, 0.99), (b, 0.99)];
         let hat = "Find his hat";
-        for (line, passes, judged, sure, want) in [
-            // The judge agrees with itself.
-            (hat, p(She, She), [Some(She), Some(She)], true, (Recommend, She, "")),
-            (hat, p(She, He), [Some(She), Some(She)], true, (Recommend, She, "")),
-            (hat, p(I, I), [Some(I), Some(I)], false, (Recommend, I, "")),
-            (hat, p(I, She), [Some(I), Some(I)], false, (Recommend, I, "her")),
+        let (he, she) = (Some(He), Some(She));
+        for (line, passes, judged, settled, want) in [
+            // All four mean the same woman, who is known to be one.
+            (hat, p(She, She), [she, she], she, (Recommend, She, "")),
+            // "He" for her is a slip about the same person.
+            (hat, p(She, He), [she, she], she, (Recommend, She, "")),
+            // One of them means someone else.
+            (hat, p(She, I), [she, she], she, (Check, She, "my")),
+            // I, you, we and they are never certain enough.
+            (hat, p(I, I), [Some(I), Some(I)], None, (Check, I, "")),
+            (hat, p(I, She), [Some(I), Some(I)], None, (Check, I, "her")),
+            (hat, p(They, They), [Some(They), Some(They)], None, (Check, They, "")),
+            // A thing, if all say so.
+            (hat, p(It, It), [Some(It), Some(It)], None, (Recommend, It, "")),
+            (hat, p(It, He), [Some(It), Some(It)], None, (Check, It, "")),
             // He or she on a guess, with the other one offered first.
-            (hat, p(They, She), [Some(She), Some(She)], false, (Check, She, "his their")),
-            ("Find my hat", p(He, He), [Some(He), Some(He)], false, (Check, He, "her")),
+            (hat, p(They, She), [she, she], None, (Check, She, "his their")),
+            ("Find my hat", p(He, He), [he, he], None, (Check, He, "her")),
             // The judge finds the line right.
-            (hat, p(She, She), [Some(He), Some(He)], true, (Dismissed, She, "")),
-            (hat, p(She, He), [Some(He), Some(He)], true, (Dismissed, She, "")),
+            (hat, p(She, She), [he, he], he, (Dismissed, She, "")),
+            (hat, p(She, He), [he, he], he, (Dismissed, She, "")),
             // It cannot decide: two votes are needed.
-            (hat, p(I, I), [Some(I), Some(He)], false, (Check, I, "")),
-            (hat, p(I, He), [Some(They), Some(He)], false, (Dismissed, I, "their")),
-            (hat, p(I, I), [None, Some(He)], false, (Check, I, "")),
-            (hat, p(I, I), [None, None], false, (Dismissed, I, "")),
+            (hat, p(I, I), [Some(I), he], None, (Check, I, "")),
+            (hat, p(I, He), [Some(They), he], None, (Dismissed, I, "their")),
+            (hat, p(I, I), [None, he], None, (Check, I, "")),
+            (hat, p(I, I), [None, None], None, (Dismissed, I, "")),
             // "Our" is close to "your", and "it" is usually right.
-            ("Find your hat", p(We, She), [Some(We), Some(We)], true, (Check, We, "her")),
-            ("Find our hat", p(I, They), [Some(They), Some(They)], true, (Check, They, "my")),
-            ("Find its hat", p(I, I), [Some(I), Some(I)], true, (Check, I, "")),
+            ("Find your hat", p(We, She), [Some(We), Some(We)], None, (Check, We, "her")),
+            ("Find our hat", p(She, She), [she, she], she, (Check, She, "")),
+            ("Find its hat", p(She, She), [she, she], she, (Check, She, "")),
             // A person does not become a thing.
-            ("Find my hat", p(It, He), [Some(It), Some(It)], true, (Dismissed, He, "")),
-            // Titles go by the two passes.
-            ("Yes, master", p(She, She), [Some(He), Some(He)], true, (Recommend, She, "")),
-            ("Yes, master", p(She, She), [Some(She), Some(She)], false, (Check, She, "master")),
-            ("Yes, master", [(She, 0.99), (She, 0.7)], [Some(She), Some(She)], true, (Check, She, "")),
-            ("Yes, master", p(He, She), [Some(She), Some(She)], true, (Check, She, "")),
+            ("Find my hat", p(It, He), [Some(It), Some(It)], None, (Dismissed, He, "")),
+            // Titles go by the two passes, and by the notes.
+            ("Yes, master", p(She, She), [she, she], she, (Recommend, She, "")),
+            ("Yes, master", p(She, She), [he, he], he, (Check, She, "")),
+            ("Yes, master", p(She, She), [she, she], None, (Check, She, "master")),
+            ("Yes, master", [(She, 0.99), (She, 0.7)], [she, she], she, (Check, She, "")),
+            ("Yes, master", p(He, She), [she, she], she, (Check, She, "")),
         ] {
             let want = (want.0, want.1, want.2.to_string());
-            assert_eq!(rule(line, passes, judged, sure, &[]), want, "{line} {passes:?} {judged:?} {sure}");
+            assert_eq!(rule(line, passes, judged, settled), want, "{line} {passes:?} {judged:?} {settled:?}");
         }
-        // "I saw me" and "You saw you" are never recommended.
-        let me = [Some(I), Some(I)];
-        assert_eq!(rule("Tell him", p(I, I), me, false, &[]).0, Recommend);
-        assert_eq!(rule("Tell him", p(I, I), me, false, &[I]).0, Check);
-        assert_eq!(rule("Tell him", p(You, You), [Some(You), Some(You)], false, &[You]).0, Check);
-        assert_eq!(rule("Find his hat", p(I, I), me, false, &[I]).0, Recommend);
+    }
+
+    #[test]
+    fn a_line_is_recommended_only_as_a_whole() {
+        use Status::*;
+        let good = if RECOMMEND { Recommend } else { Check };
+        let table: &[(&str, &[(Status, Person)], Status)] = &[
+            ("Find his hat", &[(Recommend, She)], good),
+            ("Find his hat", &[(Dismissed, She)], Dismissed),
+            ("Find his hat", &[], Dismissed),
+            ("He lost his hat", &[(Recommend, She), (Check, She)], Check),
+            ("He lost his hat", &[(Recommend, She), (Dismissed, I)], good),
+            ("His wife's hat", &[(Recommend, She)], Check),
+            ("Give it to my husband", &[(Recommend, He)], Check),
+            ("Him and his wife", &[(Recommend, It)], good),
+            ("His housewife", &[(Recommend, She)], good),
+        ];
+        for (line, words, want) in table {
+            assert_eq!(line_status(line, words), *want, "{line} {words:?}");
+        }
     }
 }

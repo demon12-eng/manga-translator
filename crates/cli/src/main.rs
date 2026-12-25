@@ -454,7 +454,7 @@ async fn story(
             let mark = match (c.is_settled(), c.proof.as_str()) {
                 (false, _) => "  [a guess: settle it with --who]".to_string(),
                 (true, "") => String::new(),
-                (true, proof) => format!("  [proven by {proof}]"),
+                (true, proof) => format!("  [proven by {proof}, in {}]", c.proof_line),
             };
             println!("  {} = {}  {}{mark}", c.source_name, c.target_name, c.details());
         }

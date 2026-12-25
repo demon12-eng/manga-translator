@@ -66,10 +66,9 @@ editor you can:
 - paint (`B`) or erase (`E`) the lettering mask where the cleaner missed text or took too much;
 - change a bubble's font, size, alignment or colour, or ask for a new translation;
 - keep a glossary and character sheet, with suggestions from the model;
-- check the story: a second model looks for lines that name the wrong person
-  ("his" for "her") and lists them for you to use, edit or keep. Optional,
-  English translations only, with its own download (6.5 GB); see **Story
-  check** below;
+- check the story: a second model looks for lines that may be about someone else
+  ("his" for "her") and lists them for you to choose. Optional, English
+  translations only, with its own download (6.5 GB); see **Story check** below;
 - undo and redo every edit (`Ctrl+Z`, `Ctrl+Y`);
 - translate the same pages into several languages: the language menu in the top
   bar switches between them, and **Languages…** adds one and translates it
@@ -92,18 +91,19 @@ the answer in Settings → **Story check**, or run it any time from the
 - On the first run the second model reads the text and writes story notes: a
   summary, and who the characters are. Correct them, or paste a synopsis, for
   better results. What you write is never replaced.
-- **Who is who?** lists the characters whose gender is only a guess, with **He**,
-  **She** and **Neither or unknown**. The rest were proven by a word in the text,
-  such as 姉さん. Until you have settled someone, "he" or "she" for them is
-  never recommended, only listed.
+- **Who is who?** lists the characters with **He**, **She** and **Neither or
+  unknown**. Some are only a guess; for the others it shows the word in the text
+  that says so and its line, because that word can be about someone else.
 - Then every word of the translation that names a person ("my", "he", "her",
   "sir") is filled in again from the original, without telling the model what
   stood there. Where it comes to someone else, it compares the versions and
   gives a reason. Only what changed is asked about next time.
-- In the list, `↑`/`↓` move, `U` uses the suggestion, `1` to `3` use another
-  version, `E` edits it, `K` keeps your line. A used suggestion is an ordinary
-  edit (`Ctrl+Z` undoes it in a comic). Lines you typed yourself are never
-  checked.
+- Each line in the list asks "Who is this about?". Click a version, or press
+  `1` to `4`; `K` keeps the line as it is, `E` lets you write it yourself, and
+  `↑`/`↓` move. A choice is an ordinary edit (`Ctrl+Z` undoes it in a comic).
+  Lines you typed yourself are never checked.
+- Most lines are open questions. **Recommended** is only for he, she or it, when
+  every answer agreed and it is settled who that person is.
 
 The list is a hint, not a verdict: some of the lines on it are fine as they are,
 and mistakes in lines without such a word are not found. The method was tested

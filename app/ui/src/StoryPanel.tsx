@@ -213,7 +213,7 @@ export default function StoryPanel({
       ) : (
         <>
           <p className="muted small" style={{ margin: 0 }}>
-            A second model reads the story and lists the lines that seem to name the wrong person, for you to decide.
+            A second model reads the story and lists the lines where it may be about someone else, for you to choose.
             {!state.source_lang.startsWith("ja") && " It was tested for Japanese; other languages are experimental."}
           </p>
           {/* Until the model has read the story there is nothing to confirm. */}
@@ -298,8 +298,7 @@ export default function StoryPanel({
       ))}
       {items.length > 0 && (
         <span className="muted small">
-          <kbd>↑</kbd> <kbd>↓</kbd> next line, <kbd>U</kbd> use, <kbd>1</kbd> to <kbd>3</kbd> use another version, <kbd>E</kbd> edit,{" "}
-          <kbd>K</kbd> keep.
+          <kbd>↑</kbd> <kbd>↓</kbd> next line, <kbd>1</kbd> to <kbd>4</kbd> choose a version, <kbd>K</kbd> keep the line, <kbd>E</kbd> edit.
         </span>
       )}
     </>
@@ -320,11 +319,14 @@ const CALLED: [Gender, string][] = [
   ["unknown", "Neither or unknown"],
 ];
 
-/** Who is a woman or a man, as far as the notes only guess it. The check does not wait for it. */
+/**
+ * Who is a woman or a man: the model's guesses first, then what it found a word
+ * for, which can be about someone else. The check does not wait for the answer.
+ */
 function Cast({ people, lang, onSettle }: { people: Character[]; lang: string; onSettle: (who: [string, Gender][]) => void }) {
   const open = people.filter((c) => !settled(c));
-  const done = people.filter(settled);
-  if (!open.length) return null;
+  const found = people.filter((c) => settled(c) && c.proof && c.drafted?.includes("gender"));
+  if (!open.length && !found.length) return null;
   const shown = (c: Character): Gender => (c.gender === "man" || c.gender === "woman" ? c.gender : "unknown");
   const row = (c: Character) => (
     <div key={c.source_name} className="who">
@@ -347,36 +349,33 @@ function Cast({ people, lang, onSettle }: { people: Character[]; lang: string; o
             {n}
           </button>
         ))}
-        {settled(c) && (
-          <span className="muted small">
-            {c.proof ? (
-              <>
-                proven by “<span lang={lang}>{c.proof}</span>”
-              </>
-            ) : (
-              "set by you"
-            )}
-          </span>
-        )}
       </div>
+      {c.proof && (
+        <span className="muted small">
+          because of “<span lang={lang}>{c.proof}</span>” in <span lang={lang}>{c.proof_line}</span>
+        </span>
+      )}
     </div>
   );
   return (
     <div className="cast">
       <h3>Who is who?</h3>
       <span className="small">
-        {open.length === 1 ? "1 person needs" : `${open.length} people need`} a quick look: this makes the suggestions better.
+        {open.length + found.length === 1 ? "1 person needs" : `${open.length + found.length} people need`} a quick look: this
+        makes the suggestions better.
       </span>
       {open.map(row)}
-      <button className="primary" onClick={() => onSettle(open.map((c) => [c.source_name, shown(c)]))}>
+      {found.length > 0 && (
+        <>
+          <span className="small">
+            {open.length > 0 ? "For the rest, a" : "A"} word in the text shows it. Is it about them?
+          </span>
+          {found.map(row)}
+        </>
+      )}
+      <button className="primary" onClick={() => onSettle([...open, ...found].map((c) => [c.source_name, shown(c)]))}>
         Looks right
       </button>
-      {done.length > 0 && (
-        <details>
-          <summary className="muted small">Already known: {done.map((c) => c.target_name || c.source_name).join(", ")}</summary>
-          {done.map(row)}
-        </details>
-      )}
     </div>
   );
 }
@@ -408,6 +407,7 @@ function Card({
   onKeep: () => void;
   onMove: (by: number) => void;
 }) {
+  const versions = [s.suggested, ...s.others];
   const [text, setText] = useState<string | null>(null);
   const own = useRef<HTMLDivElement | null>(null);
   const done = () => {
@@ -422,11 +422,10 @@ function Card({
     const act: Record<string, () => void> = {
       ArrowDown: () => onMove(1),
       ArrowUp: () => onMove(-1),
-      u: () => onUse(s.suggested),
       e: () => setText(s.suggested),
       k: onKeep,
     };
-    s.others.forEach((t, i) => (act[i + 1] = () => onUse(t)));
+    versions.forEach((t, i) => (act[i + 1] = () => onUse(t)));
     const f = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (f) {
       e.preventDefault();
@@ -457,17 +456,35 @@ function Card({
       <span className="muted" lang={lang} style={{ whiteSpace: "pre-wrap" }}>
         {s.source}
       </span>
-      <div className="versions">
-        <span className="small muted">Now</span>
-        <span>{s.now}</span>
-        <span className="small muted">Suggested</span>
-        {text == null ? (
-          <span>{s.suggested}</span>
-        ) : (
+      <span className="small muted">
+        {s.reason}
+        {s.speaker && ` Speaking: ${s.speaker}${to}.`}
+      </span>
+      {text == null ? (
+        <div className="versions" role="group" aria-label="Who is this about?">
+          <strong>Who is this about?</strong>
+          {versions.map((t, i) => (
+            <button key={t} title="Use this version" onClick={() => onUse(t)}>
+              <kbd>{i + 1}</kbd>
+              <span>{t}</span>
+            </button>
+          ))}
+          <button title="Keep the line as it is and do not ask again" onClick={onKeep}>
+            <kbd>K</kbd>
+            <span>
+              {s.now} <span className="muted small">(as it is now)</span>
+            </span>
+          </button>
+          <button className="link" onClick={() => setText(s.suggested)}>
+            Write it differently…
+          </button>
+        </div>
+      ) : (
+        <>
           <textarea
             rows={3}
             autoFocus
-            aria-label="Suggested translation"
+            aria-label="Your translation"
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -475,38 +492,14 @@ function Card({
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim()) onUse(text);
             }}
           />
-        )}
-      </div>
-      <span className="issue">{s.reason}</span>
-      {s.speaker && (
-        <span className="small muted">
-          Speaking: {s.speaker}
-          {to}
-        </span>
-      )}
-      {s.others.length > 0 && text == null && (
-        <div className="others">
-          <span className="small muted">Or use</span>
-          {s.others.map((t) => (
-            <button key={t} title="Use this version" onClick={() => onUse(t)}>
-              {t}
+          <div className="row">
+            <button className="primary" disabled={!text.trim()} onClick={() => onUse(text)}>
+              Use
             </button>
-          ))}
-        </div>
+            <button onClick={done}>Cancel</button>
+          </div>
+        </>
       )}
-      <div className="row">
-        <button className={on ? "primary" : ""} disabled={text != null && !text.trim()} onClick={() => onUse(text ?? s.suggested)}>
-          Use
-        </button>
-        {text == null ? (
-          <button onClick={() => setText(s.suggested)}>Edit</button>
-        ) : (
-          <button onClick={done}>Cancel</button>
-        )}
-        <button title="Keep the line as it is and do not suggest this again" onClick={onKeep}>
-          Keep as now
-        </button>
-      </div>
     </div>
   );
 }
@@ -658,8 +651,8 @@ export function StoryQuestion({ onClose, onError }: { onClose: (check: boolean) 
       <div className="card modal" role="dialog" aria-labelledby="story-question">
         <h2 id="story-question">Check the story too?</h2>
         <p style={{ margin: 0, lineHeight: 1.5 }}>
-          A second model can read the story and point out lines that name the wrong person, such as “his” where it should
-          be “her”. You decide about each line; nothing is changed by itself.
+          A second model can read the story and point out lines that may be about someone else, such as “his” where it
+          could be “her”. You choose for each line; nothing is changed by itself.
         </p>
         <span className="muted">{cost}</span>
         <div className="row" style={{ justifyContent: "flex-end" }}>

@@ -77,10 +77,14 @@ any advisory).
   drafted again when asked to (`--notes`). The data in each request is put
   together in `notes.rs` and `check.rs`.
 - What is recommended, listed or dismissed: `verdict` in
-  `crates/core/src/story/verdict.rs`, and `doubtful` above it for which words are
-  looked at twice. Both are pure functions with tables of tests below them.
+  `crates/core/src/story/verdict.rs`, `doubtful` above it for which words are
+  looked at twice, and `line_status` below it for the whole line. All are pure
+  functions with tables of tests. `RECOMMEND = false` in the same file turns off
+  everything recommended, and with it the badge and **Use all recommended**.
 - Which words are opened, the exceptions, and which corrections are taken:
   the lists and `opened` and `repair` in `crates/core/src/story/words.rs`.
+- Verbs that are put right after a swap: the lists in
+  `crates/core/src/story/grammar.rs`.
 - Words that prove a gender: the lists in `crates/core/src/story/notes.rs`.
 - After changing a rule, raise `VERSION` in `crates/core/src/story/run.rs`: every
   page is due again, but kept replies are used, so mostly no model is needed.

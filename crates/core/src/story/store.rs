@@ -19,7 +19,8 @@ macro_rules! story_tables {
         r#"
     CREATE TABLE person (
       source_name TEXT PRIMARY KEY, gender TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '',
-      speech TEXT NOT NULL DEFAULT '', proof TEXT NOT NULL DEFAULT '', drafted TEXT NOT NULL DEFAULT '');
+      speech TEXT NOT NULL DEFAULT '', proof TEXT NOT NULL DEFAULT '', proof_line TEXT NOT NULL DEFAULT '',
+      drafted TEXT NOT NULL DEFAULT '');
     CREATE TABLE story_check (
       unit INTEGER NOT NULL, lang TEXT NOT NULL, input_hash TEXT NOT NULL, people TEXT NOT NULL,
       gendered INTEGER NOT NULL, asked TEXT NOT NULL, finished_at TEXT NOT NULL, PRIMARY KEY (unit, lang));
@@ -135,6 +136,7 @@ pub trait StoryProject: Send + Sync {
             let c = people.iter_mut().find(|c| c.source_name == *name).context("That character is no longer in the notes.")?;
             if c.gender != gender {
                 c.proof.clear();
+                c.proof_line.clear();
             }
             c.gender = gender.into();
             c.drafted.retain(|f| f != "gender");
@@ -169,8 +171,12 @@ pub trait StoryProject: Send + Sync {
         Ok(())
     }
 
-    fn kept_reply(&self, key: &str) -> Result<Option<String>> {
-        Ok(self.conn().query_row("SELECT reply FROM story_reply WHERE key = ?", [key], |r| r.get(0)).optional()?)
+    /// A reply to the same request. It counts for the inputs `hash` from now
+    /// on, so that a new rule does not lose it.
+    fn kept_reply(&self, key: &str, hash: &str) -> Result<Option<String>> {
+        let c = self.conn();
+        c.execute("UPDATE story_reply SET input_hash = ?1 WHERE key = ?2 AND input_hash != ?1", [hash, key])?;
+        Ok(c.query_row("SELECT reply FROM story_reply WHERE key = ?", [key], |r| r.get(0)).optional()?)
     }
 
     fn keep_reply(&self, key: &str, unit: i64, lang: &str, hash: &str, reply: &str) -> Result<()> {
@@ -294,16 +300,16 @@ pub(crate) fn forget_language(c: &Connection, lang: &str) -> Result<()> {
 /// Adds what the book knows about its people to one language's characters,
 /// and the people that language has no name for yet.
 pub(crate) fn with_people(c: &Connection, mut characters: Vec<Character>) -> Result<Vec<Character>> {
-    let mut s = c.prepare_cached("SELECT source_name, gender, about, speech, proof, drafted FROM person ORDER BY rowid")?;
-    let people = s.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?]))?;
+    let mut s = c.prepare_cached("SELECT source_name, gender, about, speech, proof, proof_line, drafted FROM person ORDER BY rowid")?;
+    let people = s.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?]))?;
     for p in people {
-        let [name, gender, about, speech, proof, drafted]: [String; 6] = p?;
+        let [name, gender, about, speech, proof, proof_line, drafted]: [String; 7] = p?;
         let i = characters.iter().position(|c| c.source_name == name).unwrap_or_else(|| {
             characters.push(Character { source_name: name, ..Default::default() });
             characters.len() - 1
         });
         let c = &mut characters[i];
-        (c.gender, c.about, c.speech, c.proof) = (gender, about, speech, proof);
+        (c.gender, c.about, c.speech, c.proof, c.proof_line) = (gender, about, speech, proof, proof_line);
         c.drafted.extend(drafted.split_whitespace().map(String::from));
     }
     Ok(characters)
@@ -320,8 +326,8 @@ pub(crate) fn save_people(c: &Connection, characters: &[Character]) -> Result<()
         }
         let drafted: Vec<&str> = p.drafted.iter().map(String::as_str).filter(|f| *f != "name").collect();
         c.execute(
-            "INSERT OR REPLACE INTO person (source_name, gender, about, speech, proof, drafted) VALUES (?,?,?,?,?,?)",
-            params![p.source_name.trim(), gender, about, p.speech, p.proof, drafted.join(" ")],
+            "INSERT OR REPLACE INTO person (source_name, gender, about, speech, proof, proof_line, drafted) VALUES (?,?,?,?,?,?,?)",
+            params![p.source_name.trim(), gender, about, p.speech, p.proof, p.proof_line, drafted.join(" ")],
         )?;
     }
     Ok(())

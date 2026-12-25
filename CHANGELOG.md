@@ -4,15 +4,18 @@
 
 - **Story check (optional)**: Japanese often leaves out who is meant, and the
   translation then guesses ("his" for "her"). A second model can now read the
-  story and look at every word that names a person; lines that seem to name the
-  wrong one are listed in the new **Story check** tab with the original, a
-  corrected line, the reason and other versions to choose from. **Use** (an
-  ordinary edit, with undo and new lettering), **Edit** or **Keep as now** each
-  one, or use all recommended ones at once. Nothing is changed by itself.
-  Works for translations into English. Tested with Japanese comics; other
-  languages and novels are experimental.
-- **Who is who?** lists the characters whose gender the text does not prove. A
-  quick look there makes the suggestions better, but the check does not wait.
+  story and look at every word that names a person; lines that may be about
+  someone else are listed in the new **Story check** tab as a question, "Who is
+  this about?", with the original, the reason, and up to four versions next to
+  the line as it is now. One click chooses (an ordinary edit, with undo and new
+  lettering). The few that are nearly certain are marked **Recommended** and can
+  be used all at once. Nothing is changed by itself. Works for translations into
+  English. Tested with Japanese comics; other languages and novels are
+  experimental.
+- **Who is who?** lists the characters with **He**, **She** and **Neither or
+  unknown**: first those the model could only guess, then those a word in the
+  text shows, with that line. A quick look there makes the suggestions better,
+  but the check does not wait.
 - The app asks once, after a translation, whether to always check; the choice
   is in Settings → **Story check**. It always runs on your computer. The model
   (Gemma 4 12B, 6.5 GB, Apache-2.0) is downloaded only if you agree; a profile

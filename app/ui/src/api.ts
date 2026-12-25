@@ -165,6 +165,8 @@ export interface Character {
   speech?: string;
   /** The word in the text that proves a drafted gender. */
   proof?: string;
+  /** The line it is in, with its number. */
+  proof_line?: string;
   /** Fields a model filled in: "name", "gender", "about". */
   drafted?: string[];
 }

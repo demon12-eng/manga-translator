@@ -434,6 +434,7 @@ impl StoryProject for Novel {
                 about: String::new(),
                 speech: String::new(),
                 proof: String::new(),
+                proof_line: String::new(),
                 drafted: if c.is_drafted("name") { vec!["name".into()] } else { Vec::new() },
                 ..c.clone()
             })

@@ -40,6 +40,9 @@ pub struct Character {
     /// The word in the text or the synopsis that proves a drafted gender.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub proof: String,
+    /// The line it is in, with its number.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proof_line: String,
     /// Which of "name", "gender" and "about" a model filled in and the user
     /// has not touched.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

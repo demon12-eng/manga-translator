@@ -53,7 +53,7 @@ export default function People({
           {!!c.drafted?.length && (
             <span className="muted small">
               Drafted by the model ({c.drafted.map((f) => (f === "about" ? "who they are" : f)).join(", ")}). Correct it if it is wrong.
-              {c.proof && c.drafted.includes("gender") && ` The gender comes from “${c.proof}”.`}
+              {c.proof && c.drafted.includes("gender") && ` The gender comes from “${c.proof}” (${c.proof_line}).`}
             </span>
           )}
         </div>

@@ -687,22 +687,20 @@ textarea.para-tgt.edited {
   background: #2a2023;
 }
 .versions {
-  display: grid;
-  grid-template-columns: 66px 1fr;
-  gap: 4px 8px;
-  align-items: baseline;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.suggestion .others {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.suggestion .others button {
+.versions button:not(.link) {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
   text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.versions button.link {
+  align-self: flex-start;
 }
 .cast {
   display: flex;
@@ -731,9 +729,6 @@ textarea.para-tgt.edited {
 .cast .who button.on {
   border-color: var(--accent);
   background: #2a2023;
-}
-.cast summary {
-  cursor: pointer;
 }
 details.notes {
   border: 1px solid var(--line);

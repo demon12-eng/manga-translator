@@ -18,6 +18,7 @@ use super::{
     check::{label, listing, Story},
     notes::{draft_notes, merge},
     store::{Record, StoryProject},
+    verdict::RECOMMEND,
     Brief, Unit,
 };
 use crate::{
@@ -136,7 +137,7 @@ impl<'a> Run<'a> {
         let ids: Vec<String> = unit.lines.iter().map(|l| label(unit, l)).collect();
         let t = self.prompts;
         let inputs = json!([
-            VERSION, story.source_lang, story.brief.prose, ids, near(i.checked_sub(1)), near(Some(i)), near(Some(i + 1)),
+            VERSION, RECOMMEND, story.source_lang, story.brief.prose, ids, near(i.checked_sub(1)), near(Some(i)), near(Some(i + 1)),
             story.notes_with(|_| ""), t.story_choose, t.story_judge, t.story_fix, self.model
         ]);
         let hash = sha256(inputs.to_string().as_bytes());
@@ -571,9 +572,10 @@ mod tests {
         let v = s.project.suggestions().unwrap();
         assert_eq!((v[0].label, v[0].number, v[0].source.as_str(), v[0].now.as_str()), (1, 1, "婚約者だ1", "That's his ring."));
         assert_eq!((v[0].suggested.as_str(), v[0].reason.as_str()), ("That's her ring.", "It is Reiko's."));
-        assert_eq!((v[0].speaker.as_str(), v[0].listener.as_str(), v[0].recommended), ("Reiko", "nobody", true));
+        assert_eq!((v[0].speaker.as_str(), v[0].listener.as_str(), v[0].recommended), ("Reiko", "nobody", RECOMMEND));
         let c = &s.project.characters().unwrap()[0];
         assert_eq!((c.drafted.join(" "), c.gender.as_str(), c.proof.as_str()), ("name gender about".into(), "woman", "彼女の人"));
+        assert_eq!(c.proof_line, "1.2 彼女の人1");
         assert_eq!(s.project.regions(s.pages[0]).unwrap()[0].target_text, "That's his ring.", "nothing is replaced");
     }
 
@@ -589,7 +591,7 @@ mod tests {
         assert_eq!(s.due(), 3);
         s.engine.refresh_story(&s.project).await.unwrap();
         assert_eq!((s.due(), s.asked().as_str()), (0, ""));
-        assert_eq!(s.open()[0], (1, "That's her ring.".into(), true));
+        assert_eq!(s.open()[0], (1, "That's her ring.".into(), RECOMMEND));
         // A page about nobody in particular stays as it is.
         s.edit(0, 0, |r| r.target_text = "A ring.".into());
         s.edit(0, 1, |r| r.target_text = "Another ring.".into());

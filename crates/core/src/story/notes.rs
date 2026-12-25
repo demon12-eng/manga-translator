@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ask::{Asker, Shape},
-    check::{listing, Story},
+    check::{flat, label, listing, Story},
     Brief, Draft, Notes, Unit,
 };
 
@@ -73,6 +73,9 @@ struct Answer {
     gender: String,
 }
 
+/// The word that proves a gender, and the line it is in.
+type Proof = (String, String);
+
 /// The first `n` characters.
 fn clip(s: &str, n: usize) -> String {
     s.trim().chars().take(n).collect()
@@ -89,6 +92,17 @@ fn quoted_japanese<'a>(s: &'a str, text: &str) -> Vec<&'a str> {
 
 fn has(s: &str, words: &[&str]) -> bool {
     words.iter().any(|w| s.contains(w))
+}
+
+/// The line a quoted word is in, with its number: the one named before the
+/// quote, or else the first. The model may have quoted a word about someone
+/// else, so the user gets to see it.
+fn line_of(word: &str, proof: &str, lines: &[(String, String)]) -> String {
+    let before = proof.split(word).next().unwrap_or_default();
+    let named = before.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter(|s| !s.is_empty()).next_back();
+    let holds = |l: &&(String, String)| l.1.contains(word);
+    let line = lines.iter().filter(holds).find(|l| Some(l.0.as_str()) == named).or_else(|| lines.iter().find(holds));
+    line.map(|(n, t)| clip(&format!("{n} {t}"), 120)).unwrap_or_default()
 }
 
 /// The word in `proof` that proves a woman (or a man) going by the Japanese text.
@@ -109,25 +123,22 @@ fn words(s: &str) -> impl Iterator<Item = String> + '_ {
 /// The same for a synopsis in English: one of the quotes stands in it, near
 /// the person's name, and has a word for one gender only. "His sister" is
 /// about a woman: a pronoun counts only where there is no such noun.
-fn proof_in_synopsis(proof: &str, woman: bool, who: &Who, synopsis: &str) -> Option<String> {
-    let lower = synopsis.to_lowercase();
-    let mut sentences: Vec<&str> = lower.split_inclusive(['.', '!', '?', '\n']).filter(|s| !s.trim().is_empty()).collect();
-    if sentences.is_empty() {
-        sentences.push(&lower);
-    }
+fn proof_in_synopsis(proof: &str, woman: bool, who: &Who, synopsis: &str) -> Option<Proof> {
+    let written: Vec<&str> = synopsis.split_inclusive(['.', '!', '?', '\n']).filter(|s| !s.trim().is_empty()).collect();
+    let sentences: Vec<String> = written.iter().map(|s| s.to_lowercase()).collect();
     let names: Vec<String> = words(&who.en).filter(|w| w.chars().count() > 2).chain([who.ja.trim().to_lowercase()]).collect();
     let named = |s: &str| names.iter().any(|n| !n.is_empty() && s.contains(n.as_str()));
     proof.split(['"', '“', '”', '「', '」']).skip(1).step_by(2).find_map(|quote| {
         let quote = quote.trim();
         let q = quote.to_lowercase();
         let i = sentences.iter().position(|s| !q.is_empty() && s.contains(q.trim_end_matches(['.', '!', '?', ','])))?;
-        if !named(sentences[i]) && !i.checked_sub(1).is_some_and(|k| named(sentences[k])) {
+        if !named(&sentences[i]) && !i.checked_sub(1).is_some_and(|k| named(&sentences[k])) {
             return None;
         }
         let holds = |list: &[&str]| words(&q).any(|w| list.contains(&w.as_str()));
         let (noun_f, noun_m) = (holds(FEMALE_EN), holds(MALE_EN));
         let (f, m) = if noun_f || noun_m { (noun_f, noun_m) } else { (holds(SHE), holds(HE)) };
-        ((f, m) == (woman, !woman)).then(|| clip(quote, 40))
+        ((f, m) == (woman, !woman)).then(|| (clip(quote, 40), clip(written[i], 120)))
     })
 }
 
@@ -187,10 +198,13 @@ fn known(b: &Brief) -> Option<Written> {
 /// The answer about character `k`: by name, or by position if none is missing.
 fn answer_for<'a>(answers: &'a [Answer], who: &Who, k: usize, asked: usize) -> Option<&'a Answer> {
     let bare = |s: &str| s.replace(' ', "");
-    let by_name = answers.iter().find(|a| {
-        let short = bare(a.name.split(" (").next().unwrap_or_default());
+    let short = |a: &Answer| bare(a.name.split(" (").next().unwrap_or_default());
+    // The same name first: a short name can be part of someone else's.
+    let same = answers.iter().find(|a| !who.ja.is_empty() && (bare(&a.name) == bare(&who.ja) || short(a) == bare(&who.ja)));
+    let by_name = same.or_else(|| answers.iter().find(|a| {
+        let short = short(a);
         !who.ja.is_empty() && !short.is_empty() && (a.name.contains(&who.ja) || bare(&who.ja).contains(&short))
-    });
+    }));
     by_name.or_else(|| answers.get(k).filter(|_| answers.len() == asked))
 }
 
@@ -246,7 +260,9 @@ pub async fn draft_notes(ask: &Asker<'_>, story: &Story<'_>, on: &(dyn Fn(usize,
 
     let mut all: String = story.units.iter().flat_map(|u| &u.lines).map(|l| l.source.replace('\n', " ")).collect();
     all.push_str(&synopsis);
-    let mut settled: Vec<Option<(&'static str, String)>> = vec![None; notes.characters.len()];
+    let lines: Vec<(String, String)> =
+        story.units.iter().flat_map(|u| u.lines.iter().map(|l| (label(u, l), flat(&l.source)))).collect();
+    let mut settled: Vec<Option<(&'static str, Proof)>> = vec![None; notes.characters.len()];
     // Whoever the user has already decided about needs no proof.
     let decided = |c: &Who| {
         story.brief.characters.iter().any(|k| !k.is_drafted("gender") && !k.gender.is_empty() && same_name(&k.source_name, &c.ja))
@@ -282,9 +298,12 @@ pub async fn draft_notes(ask: &Asker<'_>, story: &Story<'_>, on: &(dyn Fn(usize,
             let who = &notes.characters[*k];
             let Some(a) = answer_for(&answers, who, n, open.len()).filter(|a| a.gender != "unknown") else { continue };
             let woman = a.gender == "female";
-            let in_text = japanese.then(|| proof_in_text(&a.proof, woman, &all)).flatten();
-            if let Some(word) = in_text.or_else(|| proof_in_synopsis(&a.proof, woman, who, &synopsis)) {
-                settled[*k] = Some((gender(&a.gender), word));
+            let in_text = japanese.then(|| proof_in_text(&a.proof, woman, &all)).flatten().map(|w| {
+                let line = line_of(&w, &a.proof, &lines);
+                (w, line)
+            });
+            if let Some(proof) = in_text.or_else(|| proof_in_synopsis(&a.proof, woman, who, &synopsis)) {
+                settled[*k] = Some((gender(&a.gender), proof));
             }
         }
     }
@@ -297,14 +316,16 @@ pub async fn draft_notes(ask: &Asker<'_>, story: &Story<'_>, on: &(dyn Fn(usize,
             // The notes' own evidence, if it really stands in the text.
             let shown = || {
                 let w = quoted_japanese(&c.gender_evidence, &all).into_iter().find(|w| has(w, SHOWS_GENDER))?;
-                (japanese && gender(&c.gender) != "unknown").then(|| (gender(&c.gender), clip(w, 20)))
+                (japanese && gender(&c.gender) != "unknown")
+                    .then(|| (gender(&c.gender), (clip(w, 20), line_of(w, &c.gender_evidence, &lines))))
             };
-            let (gender, proof) = s.or_else(shown).unwrap_or((gender(&c.gender), String::new()));
+            let (gender, (proof, proof_line)) = s.or_else(shown).unwrap_or((gender(&c.gender), Proof::default()));
             Character {
                 source_name: clip(&c.ja, 60),
                 target_name: clip(&c.en, 60),
                 gender: gender.into(),
                 proof,
+                proof_line,
                 about: clip(&c.relations, 400),
                 speech: clip(&c.speech, 300),
                 ..Default::default()
@@ -357,6 +378,7 @@ pub fn merge(notes: &Notes, characters: &[Character], draft: &Draft, at: String)
         if news && (c.gender.is_empty() || c.is_drafted("gender")) {
             c.gender = d.gender.clone();
             c.proof = d.proof.clone();
+            c.proof_line = d.proof_line.clone();
             mark(c, "gender");
         }
         if !d.about.is_empty() && (c.about.is_empty() || c.is_drafted("about")) {
@@ -376,7 +398,7 @@ pub fn keep_marks(old: &[Character], new: &[Character]) -> Vec<Character> {
     let mut new = new.to_vec();
     for c in &mut new {
         let before = old.iter().find(|o| o.source_name.trim() == c.source_name.trim());
-        (c.drafted, c.proof, c.speech) = Default::default();
+        (c.drafted, c.proof, c.proof_line, c.speech) = Default::default();
         if let Some(o) = before {
             let same = |a: &str, b: &str| a.trim() == b.trim();
             c.drafted = o.drafted.clone();
@@ -387,6 +409,7 @@ pub fn keep_marks(old: &[Character], new: &[Character]) -> Vec<Character> {
             });
             if same(&o.gender, &c.gender) {
                 c.proof = o.proof.clone();
+                c.proof_line = o.proof_line.clone();
             }
             c.speech = o.speech.clone();
         }
@@ -484,8 +507,24 @@ mod tests {
             (&ken, "\"She must save\"", true, None),
             (&rei, "She must save", true, None),
         ] {
-            assert_eq!(proof_in_synopsis(proof, woman, who, synopsis).as_deref(), want, "{proof} {woman}");
+            let found = proof_in_synopsis(proof, woman, who, synopsis);
+            assert_eq!(found.as_ref().map(|p| p.0.as_str()), want, "{proof} {woman}");
+            assert!(found.is_none_or(|p| p.1.contains(&p.0)));
         }
+    }
+
+    #[test]
+    fn a_proof_is_shown_with_its_line() {
+        let lines = [("1.2", "姉さんだ"), ("3.1", "ただいま"), ("12.4", "ねえ、姉さん")].map(|(n, t)| (n.to_string(), t.to_string()));
+        for (proof, want) in [
+            ("12.4 姉さん (about Rei)", "12.4 ねえ、姉さん"),
+            // A line that does not have the word, or none.
+            ("3.1 姉さん", "1.2 姉さんだ"),
+            ("姉さん", "1.2 姉さんだ"),
+        ] {
+            assert_eq!(line_of("姉さん", proof, &lines), want);
+        }
+        assert_eq!(line_of("兄さん", "兄さん", &lines), "");
     }
 
     #[test]
@@ -497,5 +536,8 @@ mod tests {
         assert_eq!(answer_for(&v, &w("健 (父)"), 1, 3).unwrap().gender, "male");
         assert_eq!(answer_for(&v, &w("店主"), 2, 3).unwrap().name, "the shopkeeper");
         assert_eq!(answer_for(&v, &w("店主"), 2, 4), None);
+        // "Rei" is part of the first name, but someone else.
+        let v = [a("レイナ", "female"), a("レイ (Rei)", "male")];
+        assert_eq!(answer_for(&v, &w("レイ"), 0, 2).unwrap().gender, "male");
     }
 }

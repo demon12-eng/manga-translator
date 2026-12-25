@@ -38,7 +38,7 @@ impl Asker<'_> {
         let text: Vec<&str> = req.messages.iter().map(|m| m.text.as_str()).collect();
         let key = json!([VERSION, self.model, req.system, text, req.grammar, req.max_tokens]);
         let key = sha256(key.to_string().as_bytes());
-        if let Some(t) = self.project.kept_reply(&key)?.and_then(|s| serde_json::from_str(&s).ok()) {
+        if let Some(t) = self.project.kept_reply(&key, self.hash)?.and_then(|s| serde_json::from_str(&s).ok()) {
             return Ok(t);
         }
         let chat = self.chat.ok_or_else(|| BackendError::Other("Not asked yet.".into()))?;

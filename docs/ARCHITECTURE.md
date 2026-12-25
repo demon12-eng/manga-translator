@@ -161,10 +161,14 @@ original and the current translation.
    model sees the line once per person, judges twice in opposite order and names
    the character meant; if that character's gender is settled, it decides
    between he and she. `verdict` turns the four votes into recommend, check
-   (listed, not recommended) or dismissed (not shown). "He" or "she" is never
-   recommended for someone whose gender is a guess.
+   (listed, not recommended) or dismissed (not shown). Recommended takes four
+   votes for the same third person, whom the judge named twice and whose gender
+   is settled, or four for a thing. `line_status` recommends a line only if all
+   its words are.
 6. The model corrects the grammar around the swapped words; if it changes more
-   than that, the plain swap is used.
+   than that, the swap is used. For the other versions, and for that swap,
+   `grammar.rs` makes the verb fit ("he have" to "he has"); a version it is not
+   sure about is left out.
 
 | Table | Holds |
 | --- | --- |

@@ -14,9 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ask::{literal, request, Asker, Shape},
+    grammar::agree,
     store::Finding,
-    verdict::{doubtful, verdict, Case, Status, Verdict},
-    words::{cap, mask, options, person, repair, slots, text, variants, Form, Person, Piece},
+    verdict::{doubtful, line_status, verdict, Case, Status, Verdict},
+    words::{cap, mask, options, person, repair, slots, text, variants, Person, Piece},
     Brief, Line, Unit,
 };
 use crate::util::sha256;
@@ -269,7 +270,9 @@ impl Story<'_> {
         );
         let r: Option<Fixed> = ask.json(&self.system(&self.prompts.story_fix), user, &[("en", Shape::Text)], 200).await?;
         let new: Vec<&str> = swaps.values().map(String::as_str).collect();
-        Ok(repair(&current, &swapped, &r.unwrap_or_default().en, &new))
+        let fixed = repair(&current, &swapped, &r.unwrap_or_default().en, &new);
+        // Without a usable answer, the verb is put right here if it can be.
+        Ok(if fixed == swapped { agree(&o.pieces, swaps).unwrap_or(fixed) } else { fixed })
     }
 
     /// Checks the lines of unit `i` that are in `asked`, which has the text
@@ -319,27 +322,23 @@ impl Story<'_> {
                 judged.push(self.judge(ask, i, o, slot, &words, reversed).await?);
             }
             let known = |j: &Judged| self.brief.characters.iter().find(|c| name(c) == j.who && c.is_settled());
-            // He or she comes from the notes, not from the letter.
-            let votes = [0, 1].map(|k| {
-                let (p, j) = judged[k].as_ref()?;
-                let settled = known(j).and_then(|c| match c.gender.as_str() {
+            let gender = |j: &Judged| {
+                known(j).and_then(|c| match c.gender.as_str() {
                     "woman" => Some(Person::She),
                     "man" => Some(Person::He),
                     _ => None,
-                });
-                Some(settled.filter(|s| p.is_gendered() && words.contains_key(s)).unwrap_or(*p))
-            });
-            let sure = match (&judged[0], &judged[1]) {
-                (Some((_, x)), Some((_, y))) => {
-                    x.who == y.who && known(x).is_some_and(|c| matches!(c.gender.as_str(), "woman" | "man"))
-                }
-                _ => false,
+                })
             };
-            let subjects: Vec<Person> = slots(&o.pieces)
-                .filter(|(j, f, _)| *j != slot && *f == Form::Subject)
-                .filter_map(|(_, _, w)| person(w))
-                .collect();
-            let v = verdict(&Case { old, form, passes: [x, y], judged: votes, sure, words: &words, subjects: &subjects });
+            // He or she comes from the notes, not from the letter.
+            let votes = [0, 1].map(|k| {
+                let (p, j) = judged[k].as_ref()?;
+                Some(gender(j).filter(|s| p.is_gendered() && words.contains_key(s)).unwrap_or(*p))
+            });
+            let settled = match (&judged[0], &judged[1]) {
+                (Some((_, x)), Some((_, y))) if x.who == y.who => gender(x),
+                _ => None,
+            };
+            let v = verdict(&Case { old, form, passes: [x, y], judged: votes, settled, words: &words });
             let reason = |k: usize| judged[k].as_ref().map(|(_, j)| j.reason.trim().to_string()).unwrap_or_default();
             let why = (0..2)
                 .find(|k| votes[*k].is_some_and(|p| p != old) && !reason(*k).is_empty())
@@ -348,12 +347,12 @@ impl Story<'_> {
             rulings.push((slot, word, v, new, why));
         }
 
-        let status = |s: Status| rulings.iter().filter(move |r| r.2.status == s).collect::<Vec<_>>();
-        let recommended = status(Status::Recommend);
-        let used = if recommended.is_empty() { status(Status::Check) } else { recommended.clone() };
-        if used.is_empty() {
+        let ruled: Vec<(Status, Person)> = rulings.iter().map(|r| (r.2.status, r.2.best)).collect();
+        let status = line_status(&o.line.current, &ruled);
+        if status == Status::Dismissed {
             return Ok(None);
         }
+        let used: Vec<_> = rulings.iter().filter(|r| r.2.status != Status::Dismissed).collect();
         let swaps: BTreeMap<usize, String> = used.iter().map(|r| (r.0, r.3.clone())).collect();
         // The second pass may have got further than the first one.
         let who = if a.speaker.is_empty() { b } else { a };
@@ -363,7 +362,7 @@ impl Story<'_> {
             for w in &r.2.others {
                 let mut swaps = swaps.clone();
                 swaps.insert(r.0, w.clone());
-                let t = text(&o.pieces, &swaps);
+                let Some(t) = agree(&o.pieces, &swaps) else { continue };
                 if t != suggested && t != text(&o.pieces, &BTreeMap::new()) && !others.contains(&t) {
                     others.push(t);
                 }
@@ -386,7 +385,7 @@ impl Story<'_> {
             reason: reasons.join(" "),
             speaker: who.speaker.clone(),
             listener: who.listener.clone(),
-            recommended: !recommended.is_empty(),
+            recommended: status == Status::Recommend,
         }))
     }
 }
