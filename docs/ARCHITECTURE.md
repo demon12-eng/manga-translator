@@ -136,31 +136,50 @@ and `story/`). It works on any project that implements `StoryProject`: units
 original and the current translation.
 
 1. The review model (`[review]` in the profile) is started through the same
-   `Session` as the translator, under the same `busy` lock and local-only
-   rules, so the translator's server is already closed. Thinking is turned off
-   for the bundled server, since it would use up the reply limit.
-2. If notes were never drafted, the model reads the whole text in parts and
-   returns a summary and the characters. `merge` fills only empty or earlier
-   drafted fields and marks them as drafted; editing a field removes the mark.
-3. Each unit is translated again from the original text, the unit before and
-   after it, the notes and the glossary. The request is built from IDs and
-   source text only, so the current translation cannot leak into it. Lines left
-   out are asked for once more; a unit without any answer is reported and the
-   run goes on.
-4. `compare` (`story/compare.rs`) looks at both versions and gives a reason or
-   nothing. Each unit is saved as it is done.
+   `Session` as the translator, under the same `busy` lock, so the translator's
+   server is already closed. Only the bundled server or a llama.cpp server on
+   this computer will do: the requests need a grammar and token probabilities.
+   A server without them stops the check with a message
+   (`BackendError::Unsupported`); nothing is guessed. All requests are made at
+   temperature 0 with thinking off.
+2. `notes.rs`: if notes were never drafted, the model reads the whole text, at
+   most 5,500 characters at a time with the notes so far, and returns the
+   characters and a summary. A second question asks for proof of each
+   character's gender. A gender is **settled** if a quoted word that shows it
+   really is in the text (Japanese only) or in the synopsis, or if the user
+   chose it; otherwise it is stored as a guess. `merge` fills only empty or
+   earlier drafted fields and marks them as drafted; editing removes the mark.
+3. `words.rs`: `mask` opens every word of a translated line that names a person
+   (pronouns, sir/ma'am, master/mistress, fiancé/fiancée, Mr./Ms.), except in
+   phrases such as "thank you" or "it is late".
+4. `check.rs`: for each unit the model completes the opened lines from the
+   original, up to 25 a request, twice; the second time the options are listed
+   in reverse. The grammar allows nothing but the options, so it is never told
+   what stood there. How likely each choice was comes from the token
+   probabilities.
+5. `verdict.rs`: `doubtful` picks the words worth a second look. For those the
+   model sees the line once per person, judges twice in opposite order and names
+   the character meant; if that character's gender is settled, it decides
+   between he and she. `verdict` turns the four votes into recommend, check
+   (listed, not recommended) or dismissed (not shown). "He" or "she" is never
+   recommended for someone whose gender is a guess.
+6. The model corrects the grammar around the swapped words; if it changes more
+   than that, the plain swap is used.
 
 | Table | Holds |
 | --- | --- |
-| `person` | Gender and who someone is, for the whole book. Names and voices stay per language |
-| `story_check` | Per unit and language: a hash of what the second version was made from, and that version |
-| `suggestion` | Per line and language: the suggestion, the text and original it was made for, and whether it is open, kept or used |
+| `person` | Gender, its proof, who someone is and how they talk, for the whole book. Names and voices stay per language |
+| `story_reply` | Every reply, by a hash of the request, so nothing is asked twice |
+| `story_check` | Per unit and language: hashes of its inputs, whether he or she mattered there, and the lines as they were checked |
+| `suggestion` | Per line and language: the suggestion, other versions, the reason, the text and original it was made for, and whether it is open, kept or used |
 
-The notes are in `setting` under `story`. The hash covers the original text
-around the unit, notes, characters, glossary terms, prompts and model, but not
-the current translation: when only that changed, the kept second version is
-compared again without a model. A suggestion is shown only while its line reads
-as it did when it was made and was not typed by the user.
+The notes are in `setting` under `story`. A unit is due when its original text
+or its neighbours', the notes, a prompt or the model changed, or when a line has
+a new translation. The genders are hashed apart: a change makes only units due
+where he or she (or a title) occurs or was chosen. `Engine::refresh_story`
+applies such a change at once where the kept replies are enough, which is always
+so when a guess is confirmed. A suggestion is shown only while its line reads as
+it did when it was made and was not typed by the user.
 
 ## Desktop app
 

@@ -216,7 +216,8 @@ export default function StoryPanel({
             A second model reads the story and lists the lines that seem to name the wrong person, for you to decide.
             {!state.source_lang.startsWith("ja") && " It was tested for Japanese; other languages are experimental."}
           </p>
-          <Cast people={state.people} lang={state.source_lang} onSettle={settle} />
+          {/* Until the model has read the story there is nothing to confirm. */}
+          {state.notes.drafted_at && <Cast people={state.people} lang={state.source_lang} onSettle={settle} />}
           {checking ? (
             <div className="col" style={{ gap: 6 }} aria-live="polite">
               <div className="row">
@@ -342,7 +343,7 @@ function Cast({ people, lang, onSettle }: { people: Character[]; lang: string; o
       )}
       <div className="row wrap" role="group" aria-label={`${c.target_name || c.source_name} is`}>
         {CALLED.map(([g, n]) => (
-          <button key={g} className={shown(c) === g ? "on" : ""} aria-pressed={shown(c) === g} onClick={() => onSettle([[c.source_name, g]])}>
+          <button key={g} className={c.gender && shown(c) === g ? "on" : ""} aria-pressed={!!c.gender && shown(c) === g} onClick={() => onSettle([[c.source_name, g]])}>
             {n}
           </button>
         ))}

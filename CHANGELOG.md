@@ -3,16 +3,21 @@
 ## Unreleased
 
 - **Story check (optional)**: Japanese often leaves out who is meant, and the
-  translation then guesses ("his" for "her"). A second model can now translate
-  the same text on its own, without seeing the first version; lines where the
-  two are about different people are listed in the new **Story check** tab with
-  the original, both versions and the reason. **Use** (an ordinary edit, with
-  undo and new lettering), **Edit** or **Keep** each one. Nothing is changed by
-  itself. Works for translations into English, for comics and novels.
+  translation then guesses ("his" for "her"). A second model can now read the
+  story and look at every word that names a person; lines that seem to name the
+  wrong one are listed in the new **Story check** tab with the original, a
+  corrected line, the reason and other versions to choose from. **Use** (an
+  ordinary edit, with undo and new lettering), **Edit** or **Keep as now** each
+  one, or use all recommended ones at once. Nothing is changed by itself.
+  Works for translations into English. Tested with Japanese comics; other
+  languages and novels are experimental.
+- **Who is who?** lists the characters whose gender the text does not prove. A
+  quick look there makes the suggestions better, but the check does not wait.
 - The app asks once, after a translation, whether to always check; the choice
-  is in Settings → **Story check**. The model (Gemma 4 12B, 6.5 GB, Apache-2.0)
-  is downloaded only if you agree, and each profile can name another model or
-  an OpenAI-compatible server instead.
+  is in Settings → **Story check**. It always runs on your computer. The model
+  (Gemma 4 12B, 6.5 GB, Apache-2.0) is downloaded only if you agree; a profile
+  can name another model or your own llama.cpp server instead. It takes about 5
+  minutes per 100 lines on a laptop graphics card with 8 GB.
 - **Story notes**: characters can have a gender and a few words on who they
   are, and a project a summary and a synopsis (pasted or from a .txt file). The
   second model drafts what is missing and never replaces what you wrote.

@@ -70,20 +70,27 @@ any advisory).
 
 ## Tuning the story check
 
-- Prompts: `prompts/story-notes.user.md` (drafting the notes),
-  `prompts/story-check.system.md` and `prompts/story-check.user.md` (the second
-  version). To try changes without building, put a file of the same name in
-  `~/.manga-translator/prompts/`. A changed prompt makes every page due again.
-- The rule that picks lines: `compare` in `crates/core/src/story/compare.rs`, a
-  plain function with tests. The second version of every page is kept, so after
-  changing the rule `mtl story <project>` applies it without asking the model.
-- If a request or its reading changes in code, raise `VERSION` in
-  `crates/core/src/story/run.rs` so that pages are asked about again.
-- A second look at flagged lines by the same model can be added by writing a
-  `Judge` (`crates/core/src/story.rs`) and setting `StoryOptions::judge`. It can
-  recommend a suggestion, which turns on **Use all recommended**, and reword it.
+- Prompts: `prompts/story-notes.system.md`, `story-gender`, `story-choose`,
+  `story-judge` and `story-fix`, in the order they are used. To try changes
+  without building, put a file of the same name in `~/.manga-translator/prompts/`.
+  Changing one of the last three makes every page due again; the notes are only
+  drafted again when asked to (`--notes`). The data in each request is put
+  together in `notes.rs` and `check.rs`.
+- What is recommended, listed or dismissed: `verdict` in
+  `crates/core/src/story/verdict.rs`, and `doubtful` above it for which words are
+  looked at twice. Both are pure functions with tables of tests below them.
+- Which words are opened, the exceptions, and which corrections are taken:
+  the lists and `opened` and `repair` in `crates/core/src/story/words.rs`.
+- Words that prove a gender: the lists in `crates/core/src/story/notes.rs`.
+- After changing a rule, raise `VERSION` in `crates/core/src/story/run.rs`: every
+  page is due again, but kept replies are used, so mostly no model is needed.
+- Fields of a JSON reply are written in the order given in the code, because a
+  model that names its choice first and its reason later chooses worse. That is
+  why the replies are held to a grammar (`story/ask.rs`) and not a JSON schema:
+  this app's JSON objects are sorted by key.
 - To try it without the model, set the profile's `[review]` section to
-  `backend = "openai-compat"` and the address of any local server.
+  `backend = "openai-compat"` and the address of a stand-in server on this
+  computer; the tests in `story/run.rs` have one.
 
 ## Logs
 

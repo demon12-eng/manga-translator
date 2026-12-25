@@ -21,9 +21,8 @@ user folder and in the project folders you choose. Nothing is uploaded.
   translated, and for some profiles the page picture, is sent to that provider
   with your own API key, under that provider's privacy policy. Local profiles
   send nothing anywhere.
-- **The optional story check** runs on your computer unless you give a profile
-  the address of a server for it. Then the original text and your story notes
-  (summary, synopsis, characters) are sent to that server.
+- **The optional story check** always runs on your computer. The replies of its
+  model are kept in the project folder.
 
 ## API keys
 

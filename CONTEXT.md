@@ -16,7 +16,7 @@ this file with every push.
 | macOS and Linux | Packaging and CI builds, server cleanup, keychain message. Built and tested only in GitHub Actions; the apps have not been opened on either system. |
 | Languages | Comics from 15 source languages (manga-ocr for Japanese, PaddleOCR for the rest), 28 targets; several languages per project. |
 | Novels | Book projects (`crates/core/src/novel`), `NovelEditor.tsx`, import EPUB/DOCX/TXT/MD/HTML and scanned pages (`novel/scan.rs`: page layout, columns, paragraph rebuilding; `Engine::read_scans`), export EPUB/DOCX/TXT/MD/HTML. |
-| Story check | Optional second model that finds lines about the wrong person (`crates/core/src/story*`, `StoryPanel.tsx`, `mtl story`). English targets only. Built and tested against stand-in servers; not yet run with the real model. |
+| Story check | Optional second model that finds lines about the wrong person (`crates/core/src/story*`, `StoryPanel.tsx`, `mtl story`). English targets only. The method was tuned and tested in scripts with the real model on Japanese comics; the app's port of it is tested against stand-in servers. |
 
 ### Verified on the development machine
 
@@ -63,11 +63,12 @@ for llama.cpp).
 
 ### Not verified yet
 
-- **Story check with the real model**: Gemma 4 12B was not downloaded or run
-  here. Open points: whether its replies keep to one JSON object per line,
-  how long a chapter takes, whether 8,192 tokens of context are right, and the
-  8.5 GB `min_memory_gb`, which is an estimate from the file size. The registry
-  entry still needs the structure check (docs/SECURITY.md).
+- **Story check with the real model, in the app**: the prompts and rules were
+  tested in scripts with Gemma 4 12B; the app's own run of them was not. Open
+  points: novels and languages other than Japanese, long books (the notes'
+  reply is limited to 1,800 tokens, so a large cast may not fit), and the 8.5 GB
+  `min_memory_gb`, which is an estimate from the file size. The registry entry
+  still needs the structure check (docs/SECURITY.md).
 - Local release builds (`scripts/release.ps1`) rewrite the user-profile path to
   `~` in compiler output and stop if a user path is still in an exe; builds
   from before 0.1.3's rebuild (Steam 0.1.1-0.1.3, Store 0.1.0) contained the
@@ -122,11 +123,14 @@ for llama.cpp).
   mask, not on their text. Context from earlier pages is not part of the
   translation hash, so fixing one page does not redo the chapter. Glossary
   changes mark only pages that contain the term.
-- **Story check.** Asking a model to review the English did not work; a second,
-  blind translation plus a plain rule did. Its wording is often worse, so it is
-  only ever offered. The rule finds pronouns that differ in person, nothing
-  else, and flags some lines that are fine. Drafted names are not forced on
-  PLaMo or Hy-MT2 and are not part of the translate hash.
+- **Story check.** Asking a model to review the English did not work, and a
+  blind second translation compared by its pronouns flagged too much. What
+  works: open every word that names a person, let the model fill it in from the
+  original twice, and let it judge the versions side by side twice. Its answer
+  on he or she is only as good as the notes, so a gender is a guess until a word
+  in the text or the user settles it, and nothing is recommended on a guess.
+  Replies are kept, so confirming a guess needs no model. Drafted names are not
+  forced on PLaMo or Hy-MT2 and are not part of the translate hash.
 - **Edits.** Regions the user drew, moved, skipped or restyled survive a new
   detection; new detections that overlap them are dropped.
 - **Text size.** Print sizes assume a 182 mm (516 pt) page width. Dialogue on a

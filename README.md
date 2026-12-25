@@ -66,10 +66,10 @@ editor you can:
 - paint (`B`) or erase (`E`) the lettering mask where the cleaner missed text or took too much;
 - change a bubble's font, size, alignment or colour, or ask for a new translation;
 - keep a glossary and character sheet, with suggestions from the model;
-- check the story: a second model translates the text on its own, and lines
-  where the two versions are about different people ("his" or "her") are
-  listed for you to use, edit or keep. Optional, English translations only,
-  with its own download (6.5 GB); see **Story check** below;
+- check the story: a second model looks for lines that name the wrong person
+  ("his" for "her") and lists them for you to use, edit or keep. Optional,
+  English translations only, with its own download (6.5 GB); see **Story
+  check** below;
 - undo and redo every edit (`Ctrl+Z`, `Ctrl+Y`);
 - translate the same pages into several languages: the language menu in the top
   bar switches between them, and **Languages…** adds one and translates it
@@ -86,18 +86,28 @@ guess. After **Translate all** the app asks once whether to check this; change
 the answer in Settings → **Story check**, or run it any time from the
 **Story check** tab.
 
-- The translation model is closed first; only one model is in memory at a time.
-- On the first run the second model drafts story notes: a summary, and who the
-  characters are. Correct them, or paste a synopsis, for better results. What
-  you write is never replaced.
-- Each page is translated again without showing the model the first version.
-  Only pages that changed are asked about next time.
-- In the list, `↑`/`↓` move, `U` uses the suggestion, `E` edits it, `K` keeps
-  your line. A used suggestion is an ordinary edit (`Ctrl+Z` undoes it in a
-  comic). Lines you typed yourself are never checked.
+- It runs on your computer only, in about 5 minutes per 100 lines on a laptop
+  graphics card with 8 GB. The translation model is closed first; only one model
+  is in memory at a time. **Stop** keeps what is done.
+- On the first run the second model reads the text and writes story notes: a
+  summary, and who the characters are. Correct them, or paste a synopsis, for
+  better results. What you write is never replaced.
+- **Who is who?** lists the characters whose gender is only a guess, with **He**,
+  **She** and **Neither or unknown**. The rest were proven by a word in the text,
+  such as 姉さん. Until you have settled someone, "he" or "she" for them is
+  never recommended, only listed.
+- Then every word of the translation that names a person ("my", "he", "her",
+  "sir") is filled in again from the original, without telling the model what
+  stood there. Where it comes to someone else, it compares the versions and
+  gives a reason. Only what changed is asked about next time.
+- In the list, `↑`/`↓` move, `U` uses the suggestion, `1` to `3` use another
+  version, `E` edits it, `K` keeps your line. A used suggestion is an ordinary
+  edit (`Ctrl+Z` undoes it in a comic). Lines you typed yourself are never
+  checked.
 
 The list is a hint, not a verdict: some of the lines on it are fine as they are,
-and mistakes the two models share are not found.
+and mistakes in lines without such a word are not found. The method was tested
+with Japanese comics; novels and other languages are experimental.
 
 ### Novels and light novels
 
@@ -200,7 +210,7 @@ Other commands:
 | `mtl run <project> --from translate` | Redo translation and what follows |
 | `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages |
 | `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
-| `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages |
+| `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--who Reiko=she` settles a guess (also `he`, `unknown`), `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages |
 | `mtl models list` | Also `download`, `verify`, `delete` |
 | `mtl profiles` | List profiles; `mtl profiles "<name>"` prints one as TOML |
 | `mtl keys set anthropic` | Store an API key in the system keychain |
