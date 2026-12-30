@@ -1,17 +1,63 @@
 # Manga Translator
 
-A free, open-source program that translates manga and comics, and novels, on
-your own computer. For comics it finds the text, reads it, translates it, paints
-it out and letters the translation back in. For novels it translates the book
-paragraph by paragraph and writes it out as an e-book or document. With a local profile no page, text or image leaves the
-machine; with a cloud profile only the translation step talks to a provider,
-using your own API key.
+A free, open-source program that translates manga, comics and novels on your
+own computer. It is called **Ori's Manga Translator** in the Microsoft Store.
 
-> **Status: early development (v0.1).** The pipeline, the `mtl` command and the
-> desktop app work end to end on Windows (portable zip and installer). See
-> [CHANGELOG.md](CHANGELOG.md) and [CONTEXT.md](CONTEXT.md).
+- **Comics:** it finds the text, reads it, translates it, erases it and letters
+  the translation back in.
+- **Novels:** it translates the book paragraph by paragraph and writes it out as
+  an e-book or document.
+- **Private:** with a local profile, no page, text or picture leaves your
+  computer. With a cloud profile, only the translation step talks to a
+  provider, using your own API key.
 
-## What it does
+> **Status: early development (v0.1).** Windows is the tested system. The Linux
+> and macOS versions are built and pass the automated tests, but have had no
+> hands-on testing yet. What changed: [CHANGELOG.md](CHANGELOG.md).
+
+**On this page:** [Download](#download) ·
+[First translation](#your-first-translation) ·
+[Cost and speed](#local-or-cloud-cost-speed-and-accuracy) ·
+[Using the app](#using-the-app) ·
+[Where models are stored](#where-models-are-stored) ·
+[Command line](#command-line) ·
+[Building from source](#building-from-source)
+
+## Download
+
+| System | Get it | Notes |
+| --- | --- | --- |
+| Windows, easiest | [Microsoft Store](https://apps.microsoft.com/detail/9N5NH7LD0DCW) | Signed by Microsoft and updates itself. New versions can arrive a few days after GitHub. |
+| Windows, installer | [`…-windows-x64-setup.exe`](https://github.com/demon12-eng/manga-translator/releases/latest) | Adds a Start menu entry. Needs no administrator rights. |
+| Windows, portable | [`…-windows-x64.zip`](https://github.com/demon12-eng/manga-translator/releases/latest) | Unzip it anywhere and run `Manga Translator.exe`. Also has the `mtl` command line. |
+| Linux (x86-64) | [`….AppImage` or `….deb`](https://github.com/demon12-eng/manga-translator/releases/latest) | Ubuntu 24.04, Debian 13, Fedora 40 or newer. |
+| macOS (Apple Silicon) | [`…_aarch64.dmg`](https://github.com/demon12-eng/manga-translator/releases/latest) | macOS 13.4 or newer. |
+
+The files on GitHub are not signed with a paid certificate, so your system may
+warn you the first time:
+
+- **Windows:** click **More info**, then **Run anyway**.
+- **macOS:** try to open the app once, then go to **System Settings → Privacy &
+  Security**, scroll down to **Security** and click **Open Anyway**.
+
+**What your computer needs:** about 7 GB of graphics or main memory for the
+default translation model, or about 2.5 GB for the smaller one, which runs
+without a graphics card ([Profiles](#profiles)). Allow about 6 GB of disk space
+for the default models.
+
+## Your first translation
+
+1. Open the app, choose **Manga and comics**, and drop your pages, a folder, a
+   PDF or a CBZ/CBR/EPUB on the home screen.
+2. Pick a profile. **Local, 8 GB GPU** is a good start; choose **Local, CPU
+   only** on a computer without a graphics card.
+3. Press **Translate all**. The first time, the app names the models that are
+   missing and offers to open **Settings → Models**. Click **Download** next to
+   each of them; it shows the size, source and licence first. Then go back and
+   press **Translate all** again. After that, local profiles work offline.
+4. Look through the pages and fix what you like, then **Export**.
+
+## How it works
 
 | Step | What happens | Runs on |
 | --- | --- | --- |
@@ -65,7 +111,8 @@ text) translated into English three ways, measured on 24 December 2026:
 - **This chapter was also used while Story check was being developed**, which
   helps its score. On four unseen, deliberately tricky test chapters (207
   lines), PLaMo alone had 86% of lines about the right person, and 95% after
-  taking Story check's first suggestions with the cast list confirmed. Opus was not run on those.
+  taking Story check's first suggestions with the cast list confirmed. Opus was not
+  run on those.
 - **Only the translation step is counted.** Finding, reading, cleaning and
   lettering the text always run on your computer; for this chapter they added
   about a minute. The models' one-time downloads (4.9 GB for PLaMo and
@@ -77,26 +124,9 @@ text) translated into English three ways, measured on 24 December 2026:
 To use Opus, copy the *Cloud translation* profile and set its translation model to
 `claude-opus-5-6`; the profile comes with Claude Sonnet 5.5.
 
-## Desktop app
+## Using the app
 
-Building needs Rust 1.94 or newer, Node.js 20 or newer and, on Windows, the
-Visual Studio C++ build tools and WebView2 (included with Windows 11).
-
-```powershell
-cd app
-```
-
-```powershell
-npm ci
-```
-
-```powershell
-npx tauri build --no-bundle
-```
-
-The app is `target\release\manga-translator.exe`. Drop pages, a folder, a PDF or
-a CBZ/CBR/EPUB on the home screen, pick a profile and press **Translate all**. In the
-editor you can:
+In the editor you can:
 
 - move between pages with the arrow keys: `↑` `↓` go up and down the page
   list, and `←` `→` follow the reading order (in a right-to-left manga, `←` is
@@ -125,7 +155,7 @@ editor you can:
 - keep a glossary and character sheet, with suggestions from the model;
 - check the story: a second model looks for lines that may be about someone else
   ("his" for "her") and lists them for you to choose. Optional, English
-  translations only, with its own download (6.5 GB); see **Story check** below;
+  translations only, with its own download (6.5 GB); see [Story check](#story-check);
 - undo and redo every edit (`Ctrl+Z`, `Ctrl+Y`);
 - translate the same pages into several languages: the language menu in the top
   bar switches between them, and **Languages…** adds one and translates it
@@ -196,13 +226,11 @@ web page, optionally bilingual (each paragraph in the original, then its
 translation). Paragraphs not yet translated are kept in the original. Books
 with DRM cannot be read.
 
-Settings has profiles, API keys (kept in the system keychain) and the model
-manager, which shows each model's size, host and licence before downloading.
-
 ### Where models are stored
 
-Models you download in **Settings → Models** go into one folder in your user
-folder, shared by all projects and by every copy of the app on the computer:
+**Settings → Models** lists every model with its size, source and licence, and
+is where you download, check or delete them. They all go into one folder in your
+user folder, shared by all projects and by every copy of the app on the computer:
 
 | System | Folder |
 | --- | --- |
@@ -230,6 +258,97 @@ use it without downloading it again:
   [registry/models.toml](registry/models.toml); any other is deleted, or
   replaced by a download.
 
+**Your other files.** The folder above `models` (`.manga-translator`) also holds
+your settings (`settings.json`), your own profiles and the list of recent
+projects (`recent.json`; **Clear list** on the home screen empties it, and the ×
+on an entry removes that one). Projects are saved where you chose when you
+created them. API keys are not in this folder: they are in the system keychain.
+
+## Profiles
+
+A profile is a set of choices: which models to use, the languages and the
+lettering. Copy and change them in **Settings → Profiles**. Three come with the
+app:
+
+| Profile | Translation model | Needs |
+| --- | --- | --- |
+| Local, 8 GB GPU | PLaMo 3 Translate 8B | About 7 GB of GPU or main memory |
+| Local, CPU only | Hy-MT2 1.8B | About 2.5 GB of main memory, no GPU |
+| Cloud translation, rest local | Claude Sonnet 5.5 (your key) | An Anthropic API key |
+
+Your own profiles are TOML files in `~/.manga-translator/profiles/`. A profile
+with `local_only = true` cannot name a remote backend.
+
+## Command line
+
+`mtl` does the same work without a window. It comes in the Windows zip as
+`mtl.exe`; for the other systems, [build it](#building-from-source).
+
+```powershell
+.\mtl.exe run "D:\Manga\Chapter 01.cbz" --profile "Local, 8 GB GPU" --export cbz
+```
+
+The first run lists the models the profile needs (name, size, host, licence)
+and asks before downloading them. Each file is checked against the SHA-256
+pinned in [registry/models.toml](registry/models.toml).
+
+Other commands:
+
+| Command | Does |
+| --- | --- |
+| `mtl status <project>` | Which stage is done, out of date or failed for each page, and what needs a look |
+| `mtl run <input> --clean-only` | Only find, read and erase the text (`--translate` turns translation on again) |
+| `mtl run <project> --from translate` | Redo translation and what follows |
+| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages, `--cleaned` leaves out the lettering |
+| `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
+| `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--who Reiko=she` settles a guess (also `he`, `unknown`), `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages |
+| `mtl models list` | Also `download`, `verify`, `delete` |
+| `mtl profiles` | List profiles; `mtl profiles "<name>"` prints one as TOML |
+| `mtl keys set anthropic` | Store an API key in the system keychain |
+| `mtl fonts` | Fonts available for lettering |
+
+## Privacy
+
+The app collects nothing and has no telemetry. See [PRIVACY.md](PRIVACY.md).
+
+All network access goes through one module that, during a run, allows only
+`127.0.0.1` in local-only mode. Downloads are a separate step, limited to the
+hosts in the registry. Each run records the hosts contacted and bytes sent.
+API keys are kept in the system keychain and never written to profiles,
+projects or logs. Details: [docs/SECURITY.md](docs/SECURITY.md).
+
+## Building from source
+
+You only need this to change the code; everyone else can use the
+[downloads](#download).
+
+### Desktop app
+
+Building needs Rust 1.94 or newer, Node.js 20 or newer and, on Windows, the
+Visual Studio C++ build tools and WebView2 (included with Windows 11).
+
+```powershell
+cd app
+```
+
+```powershell
+npm ci
+```
+
+```powershell
+npx tauri build --no-bundle
+```
+
+The app is `target\release\manga-translator.exe`.
+
+### Command line only
+
+This needs Rust 1.88 or newer (and the Visual Studio C++ build tools on Windows).
+
+```powershell
+cargo build --release -p mt-cli
+```
+
 ### Release build (Windows)
 
 ```powershell
@@ -247,10 +366,7 @@ This writes two files to `release\`:
 Both carry Microsoft's C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`) and
 `DirectML.dll` next to the exe, so a PC without the Visual C++ Redistributable
 can run the app. The script copies them from the local Visual Studio install
-and refuses any that lack a valid Microsoft signature. Settings, models and
-recent projects are kept in `%USERPROFILE%\.manga-translator` either way (the
-recent list is `recent.json`; **Clear list** on the home screen empties it, and
-the × on an entry removes that one; app-wide choices are in `settings.json`).
+and refuses any that lack a valid Microsoft signature.
 
 GitHub Actions runs the same script: start **Release** from the Actions tab
 to get both files as downloads, or push a tag such as `v0.1.0` to also get a
@@ -280,62 +396,9 @@ Fedora 40 or newer, since the bundled ONNX Runtime needs glibc 2.38) and a
   `--features cuda`.
 - API keys go to the macOS Keychain, or on Linux to GNOME Keyring or KWallet.
   Without either, use `env:` or `file:` key references.
-- The macOS app is not signed by an Apple developer account, so macOS refuses
-  to open it at first. Open it once with right-click → **Open**, or run
+- The macOS app is not signed by an Apple developer account. Instead of
+  **Open Anyway** (see [Download](#download)), you can run
   `xattr -dr com.apple.quarantine "/Applications/Manga Translator.app"`.
-
-## Quick start (command line)
-
-The command line alone needs Rust 1.88 or newer (and the Visual Studio C++
-build tools on Windows).
-
-```powershell
-cargo build --release -p mt-cli
-```
-
-```powershell
-.\target\release\mtl.exe run "D:\Manga\Chapter 01.cbz" --profile "Local, 8 GB GPU" --export cbz
-```
-
-The first run lists the models the profile needs (name, size, host, licence)
-and asks before downloading them. Each file is checked against the SHA-256
-pinned in [registry/models.toml](registry/models.toml).
-
-Other commands:
-
-| Command | Does |
-| --- | --- |
-| `mtl status <project>` | Which stage is done, out of date or failed for each page, and what needs a look |
-| `mtl run <input> --clean-only` | Only find, read and erase the text (`--translate` turns translation on again) |
-| `mtl run <project> --from translate` | Redo translation and what follows |
-| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages, `--cleaned` leaves out the lettering |
-| `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
-| `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--who Reiko=she` settles a guess (also `he`, `unknown`), `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages |
-| `mtl models list` | Also `download`, `verify`, `delete` |
-| `mtl profiles` | List profiles; `mtl profiles "<name>"` prints one as TOML |
-| `mtl keys set anthropic` | Store an API key in the system keychain |
-| `mtl fonts` | Fonts available for lettering |
-
-## Profiles
-
-Three starter profiles ship in [profiles/](profiles):
-
-| Profile | Translation model | Needs |
-| --- | --- | --- |
-| Local, 8 GB GPU | PLaMo 3 Translate 8B | About 7 GB of GPU or main memory |
-| Local, CPU only | Hy-MT2 1.8B | About 2.5 GB of main memory, no GPU |
-| Cloud translation, rest local | Claude Sonnet 5.5 (your key) | An Anthropic API key |
-
-Your own profiles are TOML files in `~/.manga-translator/profiles/`. A profile
-with `local_only = true` cannot name a remote backend.
-
-## Privacy
-
-All network access goes through one module that, during a run, allows only
-`127.0.0.1` in local-only mode. Downloads are a separate step, limited to the
-hosts in the registry. Each run records the hosts contacted and bytes sent.
-API keys are kept in the system keychain and never written to profiles,
-projects or logs. Details: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Licences
 
@@ -355,7 +418,3 @@ See [THIRD_PARTY.md](THIRD_PARTY.md).
 - [docs/LETTERING.md](docs/LETTERING.md): the lettering rules and where they come from
 - [docs/SECURITY.md](docs/SECURITY.md): privacy, supply chain and the download audit
 - [Manga translator design document.md](Manga%20translator%20design%20document.md): the original design
-
-## Privacy
-
-The app collects nothing and has no telemetry. See [PRIVACY.md](PRIVACY.md).
