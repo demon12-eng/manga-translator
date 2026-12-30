@@ -199,6 +199,37 @@ with DRM cannot be read.
 Settings has profiles, API keys (kept in the system keychain) and the model
 manager, which shows each model's size, host and licence before downloading.
 
+### Where models are stored
+
+Models you download in **Settings → Models** go into one folder in your user
+folder, shared by all projects and by every copy of the app on the computer:
+
+| System | Folder |
+| --- | --- |
+| Windows | `%USERPROFILE%\.manga-translator\models` |
+| Linux, macOS | `~/.manga-translator/models` |
+
+Each model has its own folder there, named after its ID (for example
+`gemma-4-12b-it-qat-q4_0`). To free the space, use **Delete** in
+**Settings → Models**. To keep everything on another drive, set the environment
+variable `MTL_HOME` to a folder of your choice before starting the app. Models,
+settings, your own profiles and the recent list are then read from there;
+existing files are not moved for you.
+
+**Already have the model file?** The app only looks in its own folder, so a copy
+that another program downloaded still shows **Download**. There are two ways to
+use it without downloading it again:
+
+- **Point a profile at it.** Under **Model**, for translation or for the story
+  check, choose **Your own model file (.gguf)…**. The file stays where it is, so
+  don't move or rename it afterwards. **Settings → Models** goes on showing
+  **Download**, which you can ignore.
+- **Copy it into the app's folder.** Put the file in that model's folder under
+  its original name, then click **Download**. The app finds the file, checks it
+  and marks the model as installed. This works only for exactly the file in
+  [registry/models.toml](registry/models.toml); any other is deleted, or
+  replaced by a download.
+
 ### Release build (Windows)
 
 ```powershell
