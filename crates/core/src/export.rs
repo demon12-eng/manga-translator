@@ -2,6 +2,7 @@
 //! script as text. Pictures can be fitted to an e-reader's screen.
 
 use std::{
+    collections::HashMap,
     io::{Cursor, Write},
     path::{Path, PathBuf},
 };
@@ -37,6 +38,24 @@ impl Format {
     pub fn is_folder(self) -> bool {
         matches!(self, Self::Png | Self::Jpg | Self::Webp)
     }
+
+    fn is_script(self) -> bool {
+        matches!(self, Self::Json | Self::Txt)
+    }
+
+    /// The extension of the files it writes.
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpg => "jpg",
+            Self::Webp => "webp",
+            Self::Cbz => "cbz",
+            Self::Pdf => "pdf",
+            Self::Epub => "epub",
+            Self::Json => "json",
+            Self::Txt => "txt",
+        }
+    }
 }
 
 /// How pictures are written, for reading on a particular screen.
@@ -54,11 +73,14 @@ pub struct Options {
     pub pages: Pages,
     /// The cleaned art without any lettering, to letter in another program.
     pub cleaned: bool,
+    /// One folder of pictures, or one file, per chapter as they were imported.
+    /// The destination is then always a folder.
+    pub by_chapter: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { fit: None, grey: false, quality: 92, pages: Pages::All, cleaned: false }
+        Self { fit: None, grey: false, quality: 92, pages: Pages::All, cleaned: false, by_chapter: false }
     }
 }
 
@@ -150,7 +172,48 @@ pub struct Report {
     /// Numbers of pages exported as they were, since they are not done yet.
     pub originals: Vec<i64>,
     pub path: PathBuf,
+    /// Chapters written separately; 0 if everything went to one place.
+    pub chapters: usize,
 }
+
+/// A folder or file name from outside made safe: no separators, characters or
+/// device names Windows refuses.
+pub fn safe_name(s: &str) -> String {
+    let s: String = s
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+        .take(120)
+        .collect();
+    let s = s.trim().trim_end_matches(['.', ' ']);
+    let stem = s.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.chars().count() == 1 && n != "0");
+    if ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || port("COM") || port("LPT") {
+        return format!("_{s}");
+    }
+    s.into()
+}
+
+/// "cleaned" or "translated", for the name of an export.
+pub fn what(p: &Project, opts: &Options) -> Result<&'static str> {
+    Ok(if opts.cleaned || !p.profile()?.translate.enabled { "cleaned" } else { "translated" })
+}
+
+/// The folder an export by chapter gets of its own, such as `Series
+/// translated`. Chapters written straight into a folder the user picks could
+/// replace the original pages, which have the same folder and file names.
+pub fn own_folder(p: &Project, opts: &Options) -> Result<String> {
+    let name = safe_name(p.name().trim_end_matches(" project"));
+    Ok(format!("{name} {}", what(p, opts)?).trim().into())
+}
+
+/// A chapter's place below the export folder, such as `Volume 1/Chapter 3`.
+fn chapter_path(chapter: &str) -> String {
+    let parts: Vec<String> = chapter.split(['/', '\\']).map(safe_name).filter(|s| !s.is_empty()).collect();
+    parts.join("/")
+}
+
+/// Exported pictures with the number each gets in its file name.
+type Numbered<'a> = Vec<(usize, &'a [Page])>;
 
 /// One exported picture: a page, or all slices of a strip put back together.
 fn load(p: &Project, group: &[Page], cleaned: bool, originals: &mut Vec<i64>) -> Result<RgbImage> {
@@ -206,67 +269,139 @@ pub fn export_with(p: &Project, format: Format, dest: &Path, opts: &Options, on:
         if opts.pages == Pages::Translated { if opts.cleaned { "No page is cleaned yet." } else { "No page is finished yet." } } else { "No page matches." }
     );
     let some = opts.pages != Pages::All;
-    let mut originals = Vec::new();
-    if matches!(format, Format::Json | Format::Txt) {
-        let pages: Vec<Page> = groups.iter().flat_map(|g| g.iter().cloned()).collect();
-        let s = if format == Format::Json { script_json(p, &pages)? } else { script_text(p, &pages)? };
-        util::write_atomic(dest, s.as_bytes())?;
-        return Ok(Report { pages: pages.len(), originals, path: dest.into() });
+    let mut out = Writer { p, format, opts, originals: Vec::new(), done: 0, on };
+    if !opts.by_chapter {
+        // A selection keeps the page numbers in file names, so 5, 7 and 9 stay 0005, 0007, 0009.
+        let v: Numbered = groups.iter().enumerate().map(|(i, g)| (if some { g[0].seq as usize } else { i + 1 }, *g)).collect();
+        out.write(dest, &p.name(), &v, 0)?;
+        let pages = if format.is_script() { v.iter().map(|(_, g)| g.len()).sum() } else { v.len() };
+        return Ok(Report { pages, originals: out.originals, path: dest.into(), chapters: 0 });
     }
-    // A selection keeps the page numbers in file names, so 5, 7 and 9 stay 0005, 0007, 0009.
-    let name = |i: usize, e: &str| format!("{:04}.{e}", if some { groups[i][0].seq as usize } else { i + 1 });
-    match format {
-        Format::Cbz => {
-            let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-            for (i, g) in groups.iter().enumerate() {
-                z.start_file(name(i, "jpg"), o)?;
-                z.write_all(&opts.jpeg(&opts.apply(load(p, g, opts.cleaned, &mut originals)?))?)?;
-                on(i + 1);
-            }
-            util::write_atomic(dest, &z.finish()?.into_inner())?;
-        }
-        Format::Pdf => {
-            let mut pdf = Pdf::new();
-            for (i, g) in groups.iter().enumerate() {
-                // The page keeps its printed size whatever the picture's resolution.
-                // PDF pictures here are RGB, so grey pages are written as RGB.
-                let img = opts.apply(load(p, g, opts.cleaned, &mut originals)?);
-                pdf.page(img.width(), img.height(), g[0].width_pt, &util::jpeg(&img, opts.quality.clamp(1, 100))?);
-                on(i + 1);
-            }
-            util::write_atomic(dest, &pdf.finish())?;
-        }
-        Format::Epub => {
-            let mut pics = Vec::new();
-            for (i, g) in groups.iter().enumerate() {
-                let img = opts.apply(load(p, g, opts.cleaned, &mut originals)?);
-                pics.push((img.width(), img.height(), opts.jpeg(&img)?));
-                on(i + 1);
-            }
-            let prof = p.profile()?;
-            let rtl = prof.reading_order == crate::profile::ReadingOrder::RightToLeft;
-            util::write_atomic(dest, &comic_epub(&p.name(), &prof.target_lang, rtl, &pics)?)?;
-        }
-        _ => {
-            std::fs::create_dir_all(dest)?;
-            for (i, g) in groups.iter().enumerate() {
-                let img = opts.apply(load(p, g, opts.cleaned, &mut originals)?);
-                let (e, b) = match format {
-                    Format::Jpg => ("jpg", opts.jpeg(&img)?),
-                    f => {
-                        let (e, f) = if f == Format::Png { ("png", ImageFormat::Png) } else { ("webp", ImageFormat::WebP) };
-                        let mut b = Cursor::new(Vec::new());
-                        img.write_to(&mut b, f)?;
-                        (e, b.into_inner())
-                    }
-                };
-                util::write_atomic(&dest.join(name(i, e)), &b)?;
-                on(i + 1);
-            }
-        }
+    ensure!(
+        all.iter().any(|pg| pg.chapter.is_some()),
+        "The project does not know which chapter its pages are from. Find the chapters first, from the folder the pages were imported from."
+    );
+    // Pages that lay beside the chapters go to the top folder, or into a file
+    // named after the project.
+    let loose = if format.is_folder() { String::new() } else { chapter_path(p.name().trim_end_matches(" project")) };
+    struct Chapter<'a> {
+        path: String,
+        groups: Numbered<'a>,
+        pictures: usize,
+        pages: i64,
+        /// Project page number minus the number in the chapter, for scripts.
+        shift: i64,
     }
-    Ok(Report { pages: groups.len(), originals, path: dest.into() })
+    let mut parts: Vec<Chapter> = Vec::new();
+    // Names that differ only by case are one folder on Windows and macOS.
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut kept = groups.iter().peekable();
+    for g in all.chunk_by(|a, b| a.strip.is_some() && a.strip == b.strip) {
+        let path = g[0].chapter.as_deref().map(chapter_path).filter(|s| !s.is_empty()).unwrap_or_else(|| loose.clone());
+        let i = *index.entry(path.to_lowercase()).or_insert_with(|| {
+            parts.push(Chapter { path, groups: Vec::new(), pictures: 0, pages: 0, shift: 0 });
+            parts.len() - 1
+        });
+        let c = &mut parts[i];
+        // Every page counts, so a selection keeps its numbers within the chapter.
+        c.pictures += 1;
+        if kept.next_if(|k| k[0].id == g[0].id).is_some() {
+            if c.groups.is_empty() {
+                c.shift = g[0].seq - c.pages - 1;
+            }
+            c.groups.push((c.pictures, g));
+        }
+        c.pages += g.len() as i64;
+    }
+    parts.retain(|c| !c.groups.is_empty());
+    let mut pages = 0;
+    for c in &parts {
+        let to = if format.is_folder() { dest.join(&c.path) } else { dest.join(format!("{}.{}", c.path, format.ext())) };
+        if let Some(d) = to.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let title = if c.path == loose { p.name() } else { format!("{} - {}", p.name(), c.path.replace('/', " - ")) };
+        out.write(&to, &title, &c.groups, c.shift)?;
+        pages += if format.is_script() { c.groups.iter().map(|(_, g)| g.len()).sum() } else { c.groups.len() };
+    }
+    Ok(Report { pages, originals: out.originals, path: dest.into(), chapters: parts.len() })
+}
+
+struct Writer<'a> {
+    p: &'a Project,
+    format: Format,
+    opts: &'a Options,
+    originals: Vec<i64>,
+    done: usize,
+    on: &'a mut dyn FnMut(usize),
+}
+
+impl Writer<'_> {
+    fn load(&mut self, g: &[Page]) -> Result<RgbImage> {
+        let img = self.opts.apply(load(self.p, g, self.opts.cleaned, &mut self.originals)?);
+        self.done += 1;
+        (self.on)(self.done);
+        Ok(img)
+    }
+
+    /// Writes one folder of pictures or one file.
+    fn write(&mut self, dest: &Path, title: &str, groups: &Numbered, shift: i64) -> Result<()> {
+        let (p, opts) = (self.p, self.opts);
+        match self.format {
+            Format::Json | Format::Txt => {
+                let mut pages: Vec<Page> = groups.iter().flat_map(|(_, g)| g.iter().cloned()).collect();
+                pages.iter_mut().for_each(|pg| pg.seq -= shift);
+                let s = if self.format == Format::Json { script_json(p, title, &pages)? } else { script_text(p, title, &pages)? };
+                util::write_atomic(dest, s.as_bytes())?;
+            }
+            Format::Cbz => {
+                let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+                let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+                for (n, g) in groups {
+                    let img = self.load(g)?;
+                    z.start_file(format!("{n:04}.jpg"), o)?;
+                    z.write_all(&opts.jpeg(&img)?)?;
+                }
+                util::write_atomic(dest, &z.finish()?.into_inner())?;
+            }
+            Format::Pdf => {
+                let mut pdf = Pdf::new();
+                for (_, g) in groups {
+                    // The page keeps its printed size whatever the picture's resolution.
+                    // PDF pictures here are RGB, so grey pages are written as RGB.
+                    let img = self.load(g)?;
+                    pdf.page(img.width(), img.height(), g[0].width_pt, &util::jpeg(&img, opts.quality.clamp(1, 100))?);
+                }
+                util::write_atomic(dest, &pdf.finish())?;
+            }
+            Format::Epub => {
+                let mut pics = Vec::new();
+                for (_, g) in groups {
+                    let img = self.load(g)?;
+                    pics.push((img.width(), img.height(), opts.jpeg(&img)?));
+                }
+                let prof = p.profile()?;
+                let rtl = prof.reading_order == crate::profile::ReadingOrder::RightToLeft;
+                util::write_atomic(dest, &comic_epub(title, &prof.target_lang, rtl, &pics)?)?;
+            }
+            Format::Png | Format::Jpg | Format::Webp => {
+                std::fs::create_dir_all(dest)?;
+                for (n, g) in groups {
+                    let img = self.load(g)?;
+                    let b = match self.format {
+                        Format::Jpg => opts.jpeg(&img)?,
+                        f => {
+                            let mut b = Cursor::new(Vec::new());
+                            img.write_to(&mut b, if f == Format::Png { ImageFormat::Png } else { ImageFormat::WebP })?;
+                            b.into_inner()
+                        }
+                    };
+                    util::write_atomic(&dest.join(format!("{n:04}.{}", self.format.ext())), &b)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A fixed-layout EPUB 3: one page per screen, in the comic's reading
@@ -349,7 +484,7 @@ fn comic_epub(title: &str, lang: &str, rtl: bool, pics: &[(u32, u32, Vec<u8>)]) 
     Ok(z.finish()?.into_inner())
 }
 
-fn script_json(p: &Project, pages: &[Page]) -> Result<String> {
+fn script_json(p: &Project, title: &str, pages: &[Page]) -> Result<String> {
     let mut out = Vec::new();
     for pg in pages {
         let regions: Vec<_> = p
@@ -364,12 +499,12 @@ fn script_json(p: &Project, pages: &[Page]) -> Result<String> {
     }
     let prof = p.profile()?;
     Ok(serde_json::to_string_pretty(
-        &json!({"project": p.name(), "source_lang": prof.source_lang, "target_lang": prof.target_lang, "pages": out}),
+        &json!({"project": title, "source_lang": prof.source_lang, "target_lang": prof.target_lang, "pages": out}),
     )?)
 }
 
-fn script_text(p: &Project, pages: &[Page]) -> Result<String> {
-    let mut s = format!("{}\n", p.name());
+fn script_text(p: &Project, title: &str, pages: &[Page]) -> Result<String> {
+    let mut s = format!("{title}\n");
     for pg in pages {
         s.push_str(&format!("\nPage {}\n", pg.seq));
         for r in p.regions(pg.id)?.iter().filter(|r| !r.skip && !r.source_text.is_empty()) {
@@ -562,6 +697,73 @@ mod tests {
         assert!(run(Pages::Range("12".into()), Format::Cbz, "x.cbz").is_err());
         let s = run(Pages::Range("5".into()), Format::Json, "s.json").unwrap();
         assert_eq!(s.pages, 1);
+    }
+
+    fn files_in(d: &Path) -> Vec<String> {
+        fn walk(top: &Path, d: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    walk(top, &p, out);
+                } else {
+                    out.push(p.strip_prefix(top).unwrap().to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(d, d, &mut out);
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn chapters_are_exported_separately() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Project::create(&d.path().join("Series project"), &Profile::default()).unwrap();
+        // Hostile and awkward names stay inside the export folder. The third
+        // and fourth pages are one strip.
+        let from = [Some("Ch 1"), Some("Ch 1"), Some("Vol 2/Ch: 2."), Some("Vol 2/Ch: 2."), Some("Vol 2/Ch: 2."), Some("../../con"), None, Some("CH 1")];
+        let mut set = Vec::new();
+        for (i, c) in from.iter().enumerate() {
+            let rel = format!("prepared/{:04}.png", i + 1);
+            let img = RgbImage::from_pixel(40, 60, Rgb([i as u8 * 20; 3]));
+            util::save_png(&p.dir().join(&rel), &image::DynamicImage::ImageRgb8(img)).unwrap();
+            let strip = [2, 3].contains(&i).then_some(3);
+            set.push((p.add_page("source/x.png", Some(&rel), (40, 60), "x", strip).unwrap(), c.map(String::from)));
+        }
+        let run = |f: Format, pages: Pages, name: &str| {
+            let o = Options { pages, by_chapter: true, ..Options::default() };
+            export_with(&p, f, &d.path().join(name), &o, &mut |_| {})
+        };
+        assert!(run(Format::Png, Pages::All, "none").is_err(), "no chapters known");
+        p.set_chapters(&set).unwrap();
+
+        let r = run(Format::Png, Pages::All, "png").unwrap();
+        assert_eq!((r.pages, r.chapters), (7, 4));
+        assert_eq!(
+            files_in(&d.path().join("png")),
+            ["0001.png", "Ch 1/0001.png", "Ch 1/0002.png", "Ch 1/0003.png", "Vol 2/Ch_ 2/0001.png", "Vol 2/Ch_ 2/0002.png", "_con/0001.png"]
+        );
+        let shade = |f: &str| util::load_rgb(&d.path().join(f)).unwrap().get_pixel(1, 1)[0];
+        assert_eq!((shade("png/Ch 1/0003.png"), shade("png/Vol 2/Ch_ 2/0002.png")), (140, 80));
+
+        // Files are named after the chapter; pages beside the chapters go
+        // into one named after the project.
+        for f in [Format::Cbz, Format::Pdf, Format::Epub, Format::Txt] {
+            let name = f.ext();
+            assert_eq!(run(f, Pages::All, name).unwrap().chapters, 4);
+            assert_eq!(
+                files_in(&d.path().join(name)),
+                ["Ch 1", "Series", "Vol 2/Ch_ 2", "_con"].map(|n| format!("{n}.{name}"))
+            );
+        }
+        // A selection keeps its numbers within the chapter.
+        let r = run(Format::Jpg, Pages::Range("2, 5".into()), "some").unwrap();
+        assert_eq!((r.pages, r.chapters, r.originals), (2, 2, vec![2, 5]));
+        assert_eq!(files_in(&d.path().join("some")), ["Ch 1/0002.jpg", "Vol 2/Ch_ 2/0002.jpg"]);
+        run(Format::Json, Pages::Range("5".into()), "json").unwrap();
+        let s = std::fs::read_to_string(d.path().join("json/Vol 2/Ch_ 2.json")).unwrap();
+        assert!(s.contains("\"page\": 3"), "{s}");
     }
 
     #[test]

@@ -169,6 +169,13 @@ for llama.cpp).
 - **Plain bubbles** are judged by a band around the letters, not the whole box
   (0.1.5): the box often holds outline and art, and LaMa left ghosts of the
   letters. Checked on two chapters: 38 of 216 boxes changed, all for the better.
+- **Chapters** (0.1.6) are a label on each page (`page.chapter`), not a table: a
+  project is still one list of pages. Export by chapter always writes into a
+  folder of its own, since chapter folders beside the input could replace the
+  original pages.
+- **Batch files** (0.1.6, `crates/cli/src/batch.rs`) are read by `serde-saphyr`;
+  `serde_yaml_ng` was left out because it rests on the unmaintained
+  `unsafe-libyaml`. Unknown settings are errors.
 - **Data folder.** `~/.manga-translator` (override with `MTL_HOME`): models,
   profiles, prompt overrides, extra fonts, keys file only if chosen.
 

@@ -7,6 +7,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod batch;
+
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -16,7 +18,7 @@ use mt_core::{
     import,
     runner::Status,
     novel::Novel,
-    story::{StoryEvent, StoryOptions, StoryProject},
+    story::{StoryEvent, StoryOptions, StoryProject, StorySummary, Suggestion},
     Character, Engine, Event, Profile, ProfileStore, Project, RunOptions, Stage, Term,
 };
 use mt_models::{home_dir, Kind};
@@ -58,6 +60,9 @@ enum Cmd {
         /// Export target. Defaults to a name beside the project.
         #[arg(short, long)]
         out: Option<PathBuf>,
+        /// Export one folder or file per chapter, as they were imported.
+        #[arg(long, requires = "export")]
+        by_chapter: bool,
         /// Only find, read and erase the text, for translating by hand. Kept
         /// for the project; `--translate` turns translation on again.
         #[arg(long)]
@@ -68,6 +73,32 @@ enum Cmd {
         /// Download missing models without asking.
         #[arg(short, long)]
         yes: bool,
+    },
+    /// Translate, check and export several series as a YAML file says.
+    /// `mtl batch series.yaml --example` writes a file to start from.
+    Batch {
+        #[arg(required_unless_present = "example")]
+        file: Option<PathBuf>,
+        /// Only check the file and show what would happen.
+        #[arg(long)]
+        check: bool,
+        /// Only this series, by its name. Can be given more than once.
+        #[arg(long, value_name = "NAME")]
+        only: Vec<String>,
+        /// Write an example to the file, or print it if no file is named.
+        #[arg(long, conflicts_with_all = ["check", "only"])]
+        example: bool,
+        /// Download missing models without asking.
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// List the chapters pages were imported from, or find them again.
+    Chapters {
+        project: PathBuf,
+        /// The folder or files the pages came from, for projects made by an
+        /// older version. Nothing is translated again.
+        #[arg(long, value_name = "FOLDER")]
+        find: Vec<PathBuf>,
     },
     /// Create a project, or add pages to one, without running it.
     Import {
@@ -102,11 +133,15 @@ enum Cmd {
         /// JPEG quality, 1 to 100.
         #[arg(long, default_value_t = 92)]
         quality: u8,
+        /// One folder of pictures, or one file, per chapter, as they were
+        /// imported. The target is then a folder.
+        #[arg(long)]
+        by_chapter: bool,
     },
     /// Show which pages are done and what needs a look.
     Status { project: PathBuf },
     /// Check who is speaking and who is meant with a second model, and print
-    /// the lines worth a look. Nothing is changed.
+    /// the lines worth a look. Nothing is changed without `--apply`.
     Story {
         project: PathBuf,
         /// Only draft the story notes (again) and print them.
@@ -122,6 +157,12 @@ enum Cmd {
         /// Also check pages that have not changed since they were checked.
         #[arg(long)]
         again: bool,
+        /// Use the suggestions marked as recommended.
+        #[arg(long, conflicts_with = "notes")]
+        apply: bool,
+        /// Print the suggestions as JSON.
+        #[arg(long, conflicts_with = "notes")]
+        json: bool,
         /// Download missing models without asking.
         #[arg(short, long)]
         yes: bool,
@@ -248,7 +289,7 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
     let engine = Arc::new(Engine::new(home.clone())?);
     let profiles = ProfileStore::new(&home);
     match cmd {
-        Cmd::Run { input, profile, project, from, until, pages, export, out, clean_only, translate, yes } => {
+        Cmd::Run { input, profile, project, from, until, pages, export, out, by_chapter, clean_only, translate, yes } => {
             let profile = profile.map(|n| profiles.find(&n)).transpose()?;
             let p = open_or_create(&engine, &input, project, profile.as_ref(), &cancel)?;
             let p = Arc::new(p);
@@ -293,9 +334,38 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             print_review(&p)?;
             println!("Project: {}", p.dir().display());
             if let Some(f) = export {
-                write_export(&p, f, out, true, &export::Options::default())?;
+                write_export(&p, f, out, true, &export::Options { by_chapter, ..Default::default() })?;
             }
             Ok(if s.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) })
+        }
+        Cmd::Batch { example: true, file, .. } => {
+            match file {
+                None => print!("{}", batch::EXAMPLE),
+                Some(f) => {
+                    use std::io::Write;
+                    let mut o = std::fs::File::create_new(&f).with_context(|| format!("{} was not written", f.display()))?;
+                    o.write_all(batch::EXAMPLE.as_bytes())?;
+                    println!("Wrote {0}. Change it, then run `mtl batch \"{0}\" --check`.", f.display());
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Batch { file, check, only, yes, .. } => {
+            let file = file.context("Name the YAML file.")?;
+            batch::run(&engine, &profiles, &file, &only, check, yes, cancel).await
+        }
+        Cmd::Chapters { project, find } => {
+            let p = Project::open(&project)?;
+            if !find.is_empty() {
+                let n = import::find_chapters(&p, &find, engine.pdfium().as_deref(), &cancel, &mut |_| {})?;
+                println!("Found {n} of {} pages.", p.pages()?.len());
+            }
+            let pages = p.pages()?;
+            for g in pages.chunk_by(|a, b| a.chapter == b.chapter) {
+                let name = g[0].chapter.as_deref().unwrap_or("(no chapter)");
+                println!("{:>5}-{:<5} {name}", g[0].seq, g[g.len() - 1].seq);
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Cmd::Import { project, inputs, profile } => {
             let profile = profile.map(|n| profiles.find(&n)).transpose()?;
@@ -311,15 +381,9 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             add_pages(&engine, &p, &inputs, &cancel)?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Export { project, format, out, force, fit, grey, quality, pages, cleaned } => {
-            let fit = match fit {
-                Some(s) => {
-                    let (w, h) = s.split_once(['x', 'X']).context("--fit takes WIDTHxHEIGHT, such as 1264x1680")?;
-                    Some((w.trim().parse()?, h.trim().parse()?))
-                }
-                None => None,
-            };
-            let opts = export::Options { fit, grey, quality, pages: export::Pages::parse(&pages), cleaned };
+        Cmd::Export { project, format, out, force, fit, grey, quality, pages, cleaned, by_chapter } => {
+            let fit = fit.as_deref().map(parse_fit).transpose()?;
+            let opts = export::Options { fit, grey, quality, pages: export::Pages::parse(&pages), cleaned, by_chapter };
             write_export(&Project::open(&project)?, format, out, force, &opts)?;
             Ok(ExitCode::SUCCESS)
         }
@@ -341,15 +405,24 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
             print_review(&p)?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Story { project, notes, pages, who, again, yes } => {
-            let p: Box<dyn StoryProject> =
-                if Novel::is_novel(&project) { Box::new(Novel::open(&project)?) } else { Box::new(Project::open(&project)?) };
+        Cmd::Story { project, notes, pages, who, again, apply, json, yes } => {
+            let comic = if Novel::is_novel(&project) { None } else { Some(Arc::new(Project::open(&project)?)) };
+            let p: Arc<dyn StoryProject> = match &comic {
+                Some(c) => c.clone(),
+                None => Arc::new(Novel::open(&project)?),
+            };
             if !who.is_empty() {
                 p.settle(&genders(&p.people()?, &who)?)?;
             }
             let numbers: Vec<(i64, i64)> = p.units()?.iter().map(|u| (u.label, u.id)).collect();
             let units = pages.map(|s| pick(&numbers, &s)).transpose()?;
-            story(&engine, &*p, StoryOptions { units, again, notes_only: notes }, yes, cancel).await
+            let opt = StoryOptions { units, again, notes_only: notes };
+            let (code, used) = story(&engine, &*p, opt, yes, apply, json, cancel.clone()).await?;
+            if let Some(c) = comic.filter(|_| used) {
+                let opt = RunOptions { letter_only: true, ..Default::default() };
+                engine.run(c, opt, cancel, progress()).await?;
+            }
+            Ok(code)
         }
         Cmd::Glossary { project, cmd } => {
             let p = Project::open(&project)?;
@@ -417,17 +490,22 @@ async fn go(cmd: Cmd, cancel: CancellationToken) -> Result<ExitCode> {
     }
 }
 
+/// How the story notes keep she, he or unknown.
+fn gender_of(s: &str) -> Result<&'static str> {
+    Ok(match s.trim().to_lowercase().as_str() {
+        "she" => "woman",
+        "he" => "man",
+        "unknown" => "unknown",
+        _ => bail!("`{s}` is not she, he or unknown."),
+    })
+}
+
 /// Reads `NAME=she|he|unknown`; the name can be the original or the translated one.
 fn genders(people: &[Character], who: &[String]) -> Result<Vec<(String, String)>> {
     who.iter()
         .map(|w| {
             let (name, gender) = w.split_once('=').context("Write it as NAME=she, NAME=he or NAME=unknown.")?;
-            let gender = match gender.trim().to_lowercase().as_str() {
-                "she" => "woman",
-                "he" => "man",
-                "unknown" => "unknown",
-                _ => bail!("`{gender}` is not she, he or unknown."),
-            };
+            let gender = gender_of(gender)?;
             let name = name.trim();
             let c = people
                 .iter()
@@ -438,20 +516,9 @@ fn genders(people: &[Character], who: &[String]) -> Result<Vec<(String, String)>
         .collect()
 }
 
-async fn story(
-    engine: &Engine,
-    p: &dyn StoryProject,
-    opt: StoryOptions,
-    yes: bool,
-    cancel: CancellationToken,
-) -> Result<ExitCode> {
-    let missing = engine.missing_for_story(&p.profile()?)?;
-    if !missing.is_empty() {
-        println!("The story check needs files that are not downloaded yet.");
-        download(engine, &missing, yes, &cancel).await?;
-    }
-    let notes_only = opt.notes_only;
-    let (part, place) = if p.is_prose() { ("parts", "Chapter") } else { ("pages", "Page") };
+/// Runs the check with its progress on standard error.
+async fn check_story(engine: &Engine, p: &dyn StoryProject, opt: StoryOptions, cancel: CancellationToken) -> Result<StorySummary> {
+    let part = if p.is_prose() { "parts" } else { "pages" };
     let on = |e: StoryEvent| match e {
         StoryEvent::Notes { place, done, total } => eprintln!("Reading the story on {place}: {}/{total}", done + 1),
         StoryEvent::Started { total, place } => eprintln!("Checking {total} {part} on {place}"),
@@ -463,7 +530,39 @@ async fn story(
     if let Some(e) = &s.notes_error {
         eprintln!("The story notes could not be drafted: {e}");
     }
-    if notes_only || s.drafted {
+    Ok(s)
+}
+
+fn suggestion(x: &Suggestion, place: &str) -> String {
+    let mut s = format!("{place} {}, line {}: {}\n  now:       {}\n", x.label, x.number, x.source, x.now);
+    s.push_str(&format!("  suggested: {}{}\n", x.suggested, if x.recommended { "  [recommended]" } else { "" }));
+    x.others.iter().for_each(|o| s.push_str(&format!("  or:        {o}\n")));
+    s.push_str(&format!("  why:       {}\n", x.reason));
+    if !x.speaker.is_empty() {
+        s.push_str(&format!("  speaker:   {}, to {}\n", x.speaker, x.listener));
+    }
+    s
+}
+
+/// Also says whether lines were changed.
+async fn story(
+    engine: &Engine,
+    p: &dyn StoryProject,
+    opt: StoryOptions,
+    yes: bool,
+    apply: bool,
+    as_json: bool,
+    cancel: CancellationToken,
+) -> Result<(ExitCode, bool)> {
+    let missing = engine.missing_for_story(&p.profile()?)?;
+    if !missing.is_empty() {
+        println!("The story check needs files that are not downloaded yet.");
+        download(engine, &missing, yes, &cancel).await?;
+    }
+    let notes_only = opt.notes_only;
+    let (part, place) = if p.is_prose() { ("parts", "Chapter") } else { ("pages", "Page") };
+    let s = check_story(engine, p, opt, cancel).await?;
+    if notes_only || (s.drafted && !as_json) {
         println!("Story: {}", p.notes()?.summary);
         for c in p.people()? {
             let mark = match (c.is_settled(), c.proof.as_str()) {
@@ -476,33 +575,39 @@ async fn story(
         println!();
     }
     if notes_only {
-        return Ok(if s.cancelled { ExitCode::from(130) } else { ExitCode::SUCCESS });
+        return Ok((if s.cancelled { ExitCode::from(130) } else { ExitCode::SUCCESS }, false));
     }
     let v = p.suggestions()?;
-    for x in &v {
-        println!("{place} {}, line {}: {}", x.label, x.number, x.source);
-        println!("  now:       {}", x.now);
-        println!("  suggested: {}{}", x.suggested, if x.recommended { "  [recommended]" } else { "" });
-        for o in &x.others {
-            println!("  or:        {o}");
-        }
-        println!("  why:       {}", x.reason);
-        if !x.speaker.is_empty() {
-            println!("  speaker:   {}, to {}", x.speaker, x.listener);
-        }
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&v)?);
+    } else {
+        v.iter().for_each(|x| print!("{}", suggestion(x, place)));
     }
-    println!("{} suggestions. {} {part} checked in this run.", v.len(), s.checked);
+    let used: Vec<(i64, String)> =
+        v.iter().filter(|x| apply && x.recommended && !s.cancelled).map(|x| (x.line, x.suggested.clone())).collect();
+    if !used.is_empty() {
+        p.use_suggestions(&used)?;
+        eprintln!("{} recommended suggestions were used.", used.len());
+    }
+    // With --json, standard output is only the JSON.
+    let say = |t: String| if as_json { eprintln!("{t}") } else { println!("{t}") };
+    say(format!("{} suggestions. {} {part} checked in this run.", v.len(), s.checked));
     if s.missed > 0 {
-        println!("{} lines got no usable answer.", s.missed);
+        say(format!("{} lines got no usable answer.", s.missed));
     }
     for (n, e) in &s.failed {
         eprintln!("{place} {n}: {e}");
     }
     if s.cancelled {
-        println!("Stopped. Run the same command again to continue.");
-        return Ok(ExitCode::from(130));
+        say("Stopped. Run the same command again to continue.".into());
+        return Ok((ExitCode::from(130), false));
     }
-    Ok(if s.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) })
+    Ok((if s.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) }, !used.is_empty()))
+}
+
+fn parse_fit(s: &str) -> Result<(u32, u32)> {
+    let (w, h) = s.split_once(['x', 'X']).with_context(|| format!("`{s}` is not WIDTHxHEIGHT, such as 1264x1680"))?;
+    Ok((w.trim().parse()?, h.trim().parse()?))
 }
 
 fn default_profile() -> Profile {
@@ -577,9 +682,9 @@ fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool, opts: &e
     let format = Format::from(f);
     let ext = format!("{format:?}").to_lowercase();
     let out = out.unwrap_or_else(|| {
-        let what = if opts.cleaned || p.profile().is_ok_and(|x| !x.translate.enabled) { "cleaned" } else { "translated" };
+        let what = export::what(p, opts).unwrap_or("translated");
         let base = format!("{} {what}", p.name().trim_end_matches(" project"));
-        p.dir().with_file_name(if format.is_folder() { base } else { format!("{base}.{ext}") })
+        p.dir().with_file_name(if format.is_folder() || opts.by_chapter { base } else { format!("{base}.{ext}") })
     });
     let taken = if out.is_dir() { out.read_dir()?.next().is_some() } else { out.exists() };
     ensure!(force || !taken, "{} already exists. Use --force to replace it.", out.display());
@@ -588,7 +693,8 @@ fn write_export(p: &Project, f: Fmt, out: Option<PathBuf>, force: bool, opts: &e
         let l: Vec<String> = r.originals.iter().map(i64::to_string).collect();
         eprintln!("Not finished yet, exported as they were: pages {}", l.join(", "));
     }
-    println!("Exported {} pages to {}", r.pages, r.path.display());
+    let parts = if r.chapters > 0 { format!(" in {} chapters", r.chapters) } else { String::new() };
+    println!("Exported {} pages{parts} to {}", r.pages, r.path.display());
     Ok(())
 }
 

@@ -338,6 +338,8 @@ struct PageInfo {
     /// Path of the page picture, relative to the project.
     image: String,
     issues: usize,
+    /// The folder or file the page was imported from.
+    chapter: Option<String>,
 }
 
 #[tauri::command]
@@ -373,6 +375,7 @@ fn pages(app: State<App>) -> Res<Vec<PageInfo>> {
             version: mt_core::util::sha256(version.as_bytes())[..12].to_string(),
             image: pg.prepared_path.clone().unwrap_or(pg.source_path.clone()).replace('\\', "/"),
             issues,
+            chapter: pg.chapter.clone(),
         });
     }
     Ok(out)
@@ -730,12 +733,15 @@ fn export_languages(
     let p = app.project()?;
     let _j = job(&app)?;
     let start = p.profile().map_err(chain)?.target_lang;
-    let dest = PathBuf::from(dest);
+    let mut dest = PathBuf::from(dest);
+    if opts.by_chapter {
+        dest.push(export::own_folder(&p, &opts).map_err(chain)?);
+    }
     let mut out = Vec::new();
     let r = (|| -> anyhow::Result<()> {
         for l in &langs {
             p.switch_language(l)?;
-            let path = if matches!(format, Format::Png | Format::Jpg | Format::Webp) {
+            let path = if format.is_folder() || opts.by_chapter {
                 dest.join(l)
             } else {
                 let stem = dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
@@ -760,10 +766,31 @@ fn remove_language(app: State<App>, lang: String) -> Res<()> {
     app.project()?.remove_language(&lang).map_err(chain)
 }
 
+/// Notes the chapters of pages imported by an older version, by finding their
+/// pictures in the folders or files they came from.
+#[tauri::command]
+async fn find_chapters(app: State<'_, App>, inputs: Vec<String>) -> Res<usize> {
+    let p = app.project()?;
+    let j = job(&app)?;
+    let (cancel, pdfium) = (j.1.clone(), app.engine.pdfium());
+    let inputs: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        import::find_chapters(&p, &inputs, pdfium.as_deref(), &cancel, &mut |_| {})
+    })
+    .await
+    .map_err(err)?
+    .map_err(chain)
+}
+
 #[tauri::command]
 fn export_project(app: State<App>, format: Format, dest: String, options: Option<export::Options>) -> Res<export::Report> {
     let p = app.project()?;
-    export::export_with(&p, format, Path::new(&dest), &options.unwrap_or_default(), &mut |_| {}).map_err(chain)
+    let opts = options.unwrap_or_default();
+    let mut dest = PathBuf::from(dest);
+    if opts.by_chapter {
+        dest.push(export::own_folder(&p, &opts).map_err(chain)?);
+    }
+    export::export_with(&p, format, &dest, &opts, &mut |_| {}).map_err(chain)
 }
 
 // ------------------------------------------------- glossary and characters
@@ -1131,6 +1158,7 @@ pub fn run() {
             plan,
             set_project_profile,
             export_project,
+            find_chapters,
             languages,
             switch_language,
             export_languages,

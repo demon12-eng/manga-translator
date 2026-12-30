@@ -3,7 +3,7 @@ name = "mt-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+rust-version = "1.89"
 
 [[bin]]
 name = "mtl"
@@ -17,7 +17,12 @@ mt-backends.workspace = true
 mt-core.workspace = true
 mt-models.workspace = true
 rpassword.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+serde-saphyr.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,57 @@
+# Translates several series in one go:
+#
+#   mtl batch series.yaml            do everything below
+#   mtl batch series.yaml --check    only show what would happen
+#
+# Run it again at any time. Finished pages are not done twice, and chapters
+# added to a series folder since then are picked up. Paths can be relative to
+# this file. Everything except `series` and `input` can be left out.
+
+# Settings for every series. A series can set any of them differently.
+defaults:
+  profile: Local, 8 GB GPU      # a name from `mtl profiles`, or a .toml file
+  from: ja                      # language of the pages
+  to: en                        # or several: [en, es, zh]
+  translate: true               # false: only clean the pages
+  story_check: report           # off, report, or apply (see below)
+  out: ./translated             # where results go; default: beside the input
+  export:
+    format: cbz                 # png, jpg, webp, cbz, pdf, epub, json, txt; or [cbz, txt]
+    by_chapter: true            # one file (or folder of pictures) per chapter
+
+series:
+  # A folder with one subfolder, CBZ, CBR, PDF or EPUB per chapter.
+  - input: ./Series A
+    name: Series A
+    glossary:
+      魔王: Demon King
+      王都: { en: Royal Capital, es: Capital Real }   # differs per language
+    characters:
+      玲子: { name: Reiko, is: she }                   # she, he or unknown
+      健: { name: Ken, is: he, voice: blunt and short }
+    synopsis: |
+      Reiko, a detective, looks for her missing brother Ken.
+
+  # Only cleaned pages, in the original size, for lettering by hand.
+  - input: ./Series B
+    translate: false
+    story_check: off
+    export: { format: png, lettering: false }
+
+  # A light novel: EPUB, Word, text, Markdown, HTML or scanned pages.
+  - input: ./Novel C.epub
+    kind: novel
+    export: { format: [epub, docx], bilingual: true }
+
+# story_check (English translations only) looks for lines about the wrong person:
+#   report  writes its suggestions to a text file beside the export, and
+#           changes nothing. Best if someone reads the result.
+#   apply   also uses the ones it recommends, without asking. It fixes some
+#           lines and spoils others, so every change is kept in a second file.
+#
+# More settings under `export`:
+#   pages: translated        only finished pages, or numbers such as "1-20, 25"
+#   lettering: false         the cleaned art without text
+#   fit: 1264x1680           shrink pages for an e-reader
+#   grey: true               shades of grey only
+#   quality: 92              JPEG quality, 1 to 100

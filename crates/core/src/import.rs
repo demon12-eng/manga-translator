@@ -2,7 +2,7 @@
 //! Nothing here trusts file names or sizes found inside an archive.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io::Read,
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -23,6 +23,7 @@ const MAX_FILE: u64 = 200 << 20;
 const MAX_TOTAL: u64 = 8 << 30;
 const MAX_PAGES: usize = 5000;
 const IMAGES: &[&str] = &["jpg", "jpeg", "png", "webp", "avif"];
+const ARCHIVES: &[&str] = &["cbz", "zip", "cbr", "rar", "pdf", "epub"];
 
 #[derive(Debug, Default, serde::Serialize)]
 pub struct Report {
@@ -46,13 +47,15 @@ fn is_page(name: &str) -> bool {
 /// True if the path is something [`import`] can read.
 pub fn is_supported(p: &Path) -> bool {
     let e = ext(&p.to_string_lossy());
-    p.is_dir() || IMAGES.contains(&e.as_str()) || ["cbz", "zip", "cbr", "rar", "pdf", "epub"].contains(&e.as_str())
+    p.is_dir() || IMAGES.contains(&e.as_str()) || ARCHIVES.contains(&e.as_str())
 }
 
 /// Where found pages go: into a comic project, or to a caller that reads them.
 enum Sink<'a> {
     Project(&'a Project),
     Each(&'a mut dyn FnMut(&str, &[u8]) -> Result<()>),
+    /// Only asks which chapter each picture is in.
+    Chapters(&'a mut dyn FnMut(Option<&str>, &[u8])),
 }
 
 struct Importer<'a> {
@@ -64,6 +67,12 @@ struct Importer<'a> {
     on: &'a mut dyn FnMut(usize),
     /// Printed width of the PDF page being added.
     width_pt: Option<f32>,
+    /// Chapter of the page being added.
+    chapter: Option<String>,
+    /// More than one folder or file is being imported.
+    many: bool,
+    /// Pictures left out because the project has them, by chapter and hash.
+    skip: HashSet<(Option<String>, String)>,
 }
 
 /// Adds every page found in `inputs`, in natural order within each input.
@@ -76,8 +85,104 @@ pub fn import(
     on: &mut dyn FnMut(usize),
 ) -> Result<Report> {
     let settings = project.profile()?.import;
-    let i = Importer { sink: Sink::Project(project), settings, report: Report::default(), total: 0, cancel, on, width_pt: None };
-    i.run(inputs, pdfium)
+    Importer::new(Sink::Project(project), settings, cancel, on).run(inputs, pdfium)
+}
+
+/// Like [`import`], but leaves out pictures the project already has from the
+/// same chapter, so new chapters of a series can be added by importing its
+/// folder again. New pages go to the end. Finding nothing new is not an error.
+pub fn import_new(
+    project: &Project,
+    inputs: &[PathBuf],
+    pdfium: Option<&Path>,
+    cancel: &CancellationToken,
+    on: &mut dyn FnMut(usize),
+) -> Result<Report> {
+    let have = project.pages()?;
+    if !have.is_empty() && have.iter().all(|pg| pg.chapter.is_none()) {
+        // From before chapters were kept. Loose pages have none either way.
+        let _ = find_chapters(project, inputs, pdfium, cancel, &mut |_| {});
+    }
+    let mut skip = HashSet::new();
+    for g in project.pages()?.chunk_by(|a, b| a.source_path == b.source_path) {
+        ensure!(!cancel.is_cancelled(), "Cancelled");
+        skip.insert((g[0].chapter.clone(), util::sha256(&std::fs::read(project.dir().join(&g[0].source_path))?)));
+    }
+    let settings = project.profile()?.import;
+    let mut i = Importer::new(Sink::Project(project), settings, cancel, on);
+    let had = !skip.is_empty();
+    i.skip = skip;
+    i.read(inputs, pdfium)?;
+    ensure!(had || i.report.pages > 0, "No pages were found.");
+    Ok(i.report)
+}
+
+/// Fills in the chapters of pages that were imported before chapters were
+/// kept, by finding their pictures again in the folders or files they came
+/// from. Nothing else changes. Returns how many pages were found.
+pub fn find_chapters(
+    project: &Project,
+    inputs: &[PathBuf],
+    pdfium: Option<&Path>,
+    cancel: &CancellationToken,
+    on: &mut dyn FnMut(usize),
+) -> Result<usize> {
+    // The same picture can be in several chapters (a blank or credits page),
+    // so its chapters are handed out in page order.
+    let mut found: HashMap<String, VecDeque<Option<String>>> = HashMap::new();
+    let mut see = |chapter: Option<&str>, bytes: &[u8]| {
+        found.entry(util::sha256(bytes)).or_default().push_back(chapter.map(String::from));
+    };
+    Importer::new(Sink::Chapters(&mut see), Import::default(), cancel, on).run(inputs, pdfium)?;
+    let pages = project.pages()?;
+    let mut set = Vec::new();
+    // Slices of a strip share one source picture.
+    for g in pages.chunk_by(|a, b| a.source_path == b.source_path) {
+        ensure!(!cancel.is_cancelled(), "Cancelled");
+        let sum = util::sha256(&std::fs::read(project.dir().join(&g[0].source_path))?);
+        let Some(q) = found.get_mut(&sum) else { continue };
+        // (The last one stays for further copies.)
+        let chapter = if q.len() > 1 { q.pop_front().flatten() } else { q.front().cloned().flatten() };
+        set.extend(g.iter().map(|pg| (pg.id, chapter.clone())));
+    }
+    ensure!(
+        !set.is_empty(),
+        "None of the project's pages were found there. Choose the folder or files they were imported from."
+    );
+    project.set_chapters(&set)?;
+    Ok(set.len())
+}
+
+/// The folders a file lies in below its input.
+fn folders(file: &str) -> Vec<&str> {
+    let mut d: Vec<&str> = file.split(['/', '\\']).collect();
+    d.pop();
+    d.retain(|s| !s.trim().is_empty() && *s != "." && *s != "..");
+    d
+}
+
+/// The chapter of each file of one input, from the folders the files lie in.
+/// Files beside the chapter folders have none. `name` is the input's own
+/// name: the chapter if it has no folders, and put in front if there are
+/// `many` inputs, so equal names stay apart. An archive's files often share a
+/// folder or two around everything, which say nothing and are left out.
+fn chapters(name: &str, many: bool, archive: bool, files: &[String]) -> Vec<Option<String>> {
+    let dirs: Vec<Vec<&str>> = files.iter().map(|f| folders(f)).collect();
+    let some = |s: String| (!s.is_empty()).then_some(s);
+    let Some(first) = dirs.first() else { return Vec::new() };
+    let shared = match archive {
+        true => (0..first.len()).take_while(|&i| dirs.iter().all(|d| d.get(i) == first.get(i))).count(),
+        false => 0,
+    };
+    if dirs.iter().all(|d| d.len() == shared) {
+        return vec![some(name.into()); files.len()];
+    }
+    dirs.iter()
+        .map(|d| {
+            let own = many.then_some(name).filter(|n| !n.is_empty());
+            some(own.into_iter().chain(d[shared..].iter().copied()).collect::<Vec<_>>().join("/"))
+        })
+        .collect()
 }
 
 /// Like [`import`], but hands each page's file name and bytes to `each`, in
@@ -89,16 +194,7 @@ pub fn each_page(
     each: &mut dyn FnMut(&str, &[u8]) -> Result<()>,
 ) -> Result<Report> {
     let mut on = |_| {};
-    let i = Importer {
-        sink: Sink::Each(each),
-        settings: Import::default(),
-        report: Report::default(),
-        total: 0,
-        cancel,
-        on: &mut on,
-        width_pt: None,
-    };
-    i.run(inputs, pdfium)
+    Importer::new(Sink::Each(each), Import::default(), cancel, &mut on).run(inputs, pdfium)
 }
 
 /// Picture files a folder holds, in natural order, without opening them.
@@ -116,23 +212,44 @@ pub fn count_pages(inputs: &[PathBuf]) -> Option<usize> {
     Some(n)
 }
 
-impl Importer<'_> {
+impl<'a> Importer<'a> {
+    fn new(sink: Sink<'a>, settings: Import, cancel: &'a CancellationToken, on: &'a mut dyn FnMut(usize)) -> Self {
+        Self { sink, settings, report: Report::default(), total: 0, cancel, on, width_pt: None, chapter: None, many: false, skip: HashSet::new() }
+    }
+
     fn run(mut self, inputs: &[PathBuf], pdfium: Option<&Path>) -> Result<Report> {
-        let i = &mut self;
-        for p in inputs {
-        ensure!(p.exists(), "{} does not exist", p.display());
-        match ext(&p.to_string_lossy()).as_str() {
-            _ if p.is_dir() => i.folder(p)?,
-            "cbz" | "zip" => i.zip(p)?,
-            "cbr" | "rar" => i.rar(p)?,
-            "epub" => i.epub(p)?,
-            "pdf" => i.pdf(p, pdfium)?,
-            e if IMAGES.contains(&e) => i.file(p)?,
-            _ => bail!("{} is not a supported file", p.display()),
-        }
-        }
+        self.read(inputs, pdfium)?;
         ensure!(self.report.pages > 0, "No pages were found.");
         Ok(self.report)
+    }
+
+    fn read(&mut self, inputs: &[PathBuf], pdfium: Option<&Path>) -> Result<()> {
+        self.many = inputs.len() > 1;
+        inputs.iter().try_for_each(|p| self.input(p, pdfium))
+    }
+
+    fn input(&mut self, p: &Path, pdfium: Option<&Path>) -> Result<()> {
+        ensure!(p.exists(), "{} does not exist", p.display());
+        self.chapter = None;
+        match ext(&p.to_string_lossy()).as_str() {
+            _ if p.is_dir() => self.folder(p, pdfium),
+            "cbz" | "zip" => self.zip(p),
+            "cbr" | "rar" => self.rar(p),
+            "epub" => self.epub(p),
+            "pdf" => self.pdf(p, pdfium),
+            e if IMAGES.contains(&e) => self.file(p),
+            _ => bail!("{} is not a supported file", p.display()),
+        }
+    }
+
+    /// Refuses too many pages before any is copied.
+    fn room(&self, more: usize) -> Result<()> {
+        let n = self.report.pages + more;
+        ensure!(
+            n <= MAX_PAGES,
+            "The import has {n} pages, and at most {MAX_PAGES} can be imported at once. Import fewer chapters at a time, each part as its own project."
+        );
+        Ok(())
     }
 
     fn file(&mut self, p: &Path) -> Result<()> {
@@ -141,7 +258,7 @@ impl Importer<'_> {
         self.page(&p.to_string_lossy(), &b)
     }
 
-    fn folder(&mut self, dir: &Path) -> Result<()> {
+    fn folder(&mut self, dir: &Path, pdfium: Option<&Path>) -> Result<()> {
         fn walk(d: &Path, depth: u32, out: &mut Vec<PathBuf>) -> Result<()> {
             for e in std::fs::read_dir(d)? {
                 let e = e?;
@@ -158,7 +275,33 @@ impl Importer<'_> {
         let mut files = Vec::new();
         walk(dir, 0, &mut files)?;
         files.sort_by(|a, b| natord::compare_ignore_case(&a.to_string_lossy(), &b.to_string_lossy()));
-        files.iter().try_for_each(|f| self.file(f))
+        if files.is_empty() {
+            // A series as one CBZ, CBR, PDF or EPUB per chapter.
+            let mut books = Vec::new();
+            for e in std::fs::read_dir(dir)? {
+                let e = e?;
+                let n = e.file_name().to_string_lossy().into_owned();
+                if e.file_type()?.is_file() && !n.starts_with('.') && ARCHIVES.contains(&ext(&n).as_str()) {
+                    books.push(e.path());
+                }
+            }
+            books.sort_by(|a, b| natord::compare_ignore_case(&a.to_string_lossy(), &b.to_string_lossy()));
+            let many = std::mem::replace(&mut self.many, true);
+            books.iter().try_for_each(|b| self.input(b, pdfium))?;
+            self.many = many;
+            return Ok(());
+        }
+        // With pages to leave out, only the new ones count.
+        if self.skip.is_empty() {
+            self.room(files.len())?;
+        }
+        let names: Vec<String> =
+            files.iter().map(|f| f.strip_prefix(dir).unwrap_or(f).to_string_lossy().into_owned()).collect();
+        for (f, c) in files.iter().zip(chapters(&own_name(dir), self.many, false, &names)) {
+            self.chapter = c;
+            self.file(f)?;
+        }
+        Ok(())
     }
 
     /// Opens an archive and lists its files. Names are only used to sort and
@@ -184,7 +327,12 @@ impl Importer<'_> {
         let (mut z, names) = self.open_zip(p)?;
         let mut pages: Vec<_> = names.into_iter().filter(|(_, n)| is_page(n)).collect();
         pages.sort_by(|a, b| natord::compare_ignore_case(&a.1, &b.1));
-        for (i, n) in pages {
+        if self.skip.is_empty() {
+            self.room(pages.len())?;
+        }
+        let paths: Vec<String> = pages.iter().map(|(_, n)| n.clone()).collect();
+        for ((i, n), c) in pages.into_iter().zip(chapters(&own_name(p), self.many, true, &paths)) {
+            self.chapter = c;
             let b = read_entry(&mut z, i, &n, MAX_FILE)?;
             self.page(&n, &b)?;
         }
@@ -194,6 +342,7 @@ impl Importer<'_> {
     /// Pages in the book's reading order: the pictures of each part of its
     /// spine. Books whose order cannot be read fall back to file name order.
     fn epub(&mut self, p: &Path) -> Result<()> {
+        self.chapter = Some(own_name(p)).filter(|n| !n.is_empty());
         let (mut z, names) = self.open_zip(p)?;
         let index: HashMap<String, usize> = names.iter().map(|(i, n)| (n.clone(), *i)).collect();
         let order = match epub_order(&mut z, &index) {
@@ -248,7 +397,9 @@ impl Importer<'_> {
         }
         let mut order: Vec<usize> = (0..names.len()).collect();
         order.sort_by(|a, b| natord::compare_ignore_case(&names[*a], &names[*b]));
-        for i in order {
+        let paths: Vec<String> = order.iter().map(|&i| names[i].clone()).collect();
+        for (i, c) in order.into_iter().zip(chapters(&own_name(p), self.many, true, &paths)) {
+            self.chapter = c;
             let b = std::fs::read(tmp.path().join(i.to_string()))?;
             self.page(&names[i], &b)?;
         }
@@ -258,6 +409,7 @@ impl Importer<'_> {
     fn pdf(&mut self, p: &Path, lib: Option<&Path>) -> Result<()> {
         let lib = lib.context("PDF support needs the PDFium library. Get it in the model manager (about 4 MB).")?;
         let pdfium = pdfium(lib)?;
+        self.chapter = Some(own_name(p)).filter(|n| !n.is_empty());
         let doc = pdfium.load_pdf_from_file(p, None).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
         for (i, page) in doc.pages().iter().enumerate() {
             self.check()?;
@@ -292,6 +444,9 @@ impl Importer<'_> {
 
     fn page(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
         self.check()?;
+        if !self.skip.is_empty() && self.skip.contains(&(self.chapter.clone(), util::sha256(bytes))) {
+            return Ok(());
+        }
         self.total += bytes.len() as u64;
         ensure!(self.total <= MAX_TOTAL, "The import is larger than 8 GB.");
         ensure!(self.report.pages < MAX_PAGES, "The import has more than {MAX_PAGES} pages.");
@@ -299,6 +454,12 @@ impl Importer<'_> {
             Sink::Project(p) => *p,
             Sink::Each(f) => {
                 f(name, bytes)?;
+                self.report.pages += 1;
+                (self.on)(self.report.pages);
+                return Ok(());
+            }
+            Sink::Chapters(f) => {
+                f(self.chapter.as_deref(), bytes);
                 self.report.pages += 1;
                 (self.on)(self.report.pages);
                 return Ok(());
@@ -335,6 +496,7 @@ impl Importer<'_> {
             changed = true;
         }
         let long = h as f32 > w as f32 * 2.5;
+        let mut ids = Vec::new();
         let slices = match s.slice_long_strips {
             Slicing::On => slices(&done, 1.2),
             Slicing::Auto if long => slices(&done, 2.5),
@@ -342,6 +504,7 @@ impl Importer<'_> {
         };
         if slices.len() == 1 && !changed {
             let id = project.add_page(&source, None, (w, h), &util::sha256(bytes), None)?;
+            ids.push(id);
             if let Some(pt) = self.width_pt {
                 project.set_width_pt(id, pt)?;
             }
@@ -356,6 +519,7 @@ impl Importer<'_> {
                 util::save_png(&path, &DynamicImage::ImageRgb8(part))?;
                 let sha = util::sha256(&std::fs::read(&path)?);
                 let id = project.add_page(&source, Some(&rel), size, &sha, strip)?;
+                ids.push(id);
                 if let Some(pt) = self.width_pt {
                     project.set_width_pt(id, pt)?;
                 }
@@ -363,9 +527,18 @@ impl Importer<'_> {
                 seq += 1;
             }
         }
+        if self.chapter.is_some() {
+            project.set_chapters(&ids.into_iter().map(|id| (id, self.chapter.clone())).collect::<Vec<_>>())?;
+        }
         (self.on)(self.report.pages);
         Ok(())
     }
+}
+
+/// A folder's name, or a file's without its extension.
+fn own_name(p: &Path) -> String {
+    let n = if p.is_dir() { p.file_name() } else { p.file_stem() };
+    n.unwrap_or_default().to_string_lossy().into_owned()
 }
 
 pub(crate) type Zip = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
@@ -657,6 +830,111 @@ mod tests {
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>"#;
+
+    fn chapters_of(p: &Project) -> Vec<String> {
+        p.pages().unwrap().into_iter().map(|p| p.chapter.unwrap_or("-".into())).collect()
+    }
+
+    #[test]
+    fn pages_remember_the_folder_or_file_they_came_from() {
+        let d = tempfile::tempdir().unwrap();
+        let series = d.path().join("Series");
+        let blank = png(9, 9, 255);
+        for (n, b) in [
+            ("Ch 10/1.png", png(14, 20, 1)),
+            ("Ch 2/1.png", png(12, 20, 2)),
+            ("Ch 2/2.png", blank.clone()),
+            ("Ch 10/2.png", blank.clone()),
+            ("cover.png", png(11, 20, 3)),
+        ] {
+            let f = series.join(n);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b).unwrap();
+        }
+        let (p, r) = run(d.path(), &Profile::default(), &series);
+        r.unwrap();
+        assert_eq!(chapters_of(&p), ["Ch 2", "Ch 2", "Ch 10", "Ch 10", "-"]);
+
+        // A project from before: the chapters are found again from the
+        // pictures, also for a page that is the same in two chapters.
+        let old: Vec<_> = p.pages().unwrap().iter().map(|pg| (pg.id, None)).collect();
+        p.set_chapters(&old).unwrap();
+        let find = |from: &Path| find_chapters(&p, &[from.to_path_buf()], None, &CancellationToken::new(), &mut |_| {});
+        let other = d.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("x.png"), png(50, 50, 9)).unwrap();
+        assert!(find(&other).is_err());
+        assert_eq!(chapters_of(&p), ["-"; 5]);
+        assert_eq!(find(&series).unwrap(), 5);
+        assert_eq!(chapters_of(&p), ["Ch 2", "Ch 2", "Ch 10", "Ch 10", "-"]);
+
+        // A chapter added later, and archives, go by their own names; folders
+        // that everything in an archive shares are left out.
+        let (a, b) = (d.path().join("Ch 11.cbz"), d.path().join("Vol 3.cbz"));
+        write_zip(&a, &[("scan/raw/1.png", png(15, 20, 4))]);
+        write_zip(&b, &[("v3/Ch 12/1.png", png(16, 20, 5)), ("v3/Ch 13/1.png", png(17, 20, 6)), ("v3/../Ch 13/2.png", png(18, 20, 7))]);
+        let c = CancellationToken::new();
+        import(&p, std::slice::from_ref(&a), None, &c, &mut |_| {}).unwrap();
+        import(&p, &[b.clone()], None, &c, &mut |_| {}).unwrap();
+        import(&p, &[a, b], None, &c, &mut |_| {}).unwrap();
+        assert_eq!(
+            chapters_of(&p)[5..],
+            ["Ch 11", "Ch 13", "Ch 12", "Ch 13", "Ch 11", "Vol 3/Ch 13", "Vol 3/Ch 12", "Vol 3/Ch 13"]
+                .map(String::from)
+        );
+    }
+
+    #[test]
+    fn new_chapters_are_added_to_a_series_and_old_ones_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let series = d.path().join("Series");
+        let add = |n: &str, b: Vec<u8>| {
+            let f = series.join(n);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b).unwrap();
+        };
+        let credits = png(9, 9, 255);
+        add("Ch 1/1.png", png(11, 20, 1));
+        add("Ch 1/2.png", credits.clone());
+        let (p, r) = run(d.path(), &Profile::default(), &series);
+        r.unwrap();
+        assert_eq!(chapters_of(&p), ["Ch 1", "Ch 1"]);
+        let again = || import_new(&p, std::slice::from_ref(&series), None, &CancellationToken::new(), &mut |_| {}).unwrap().pages;
+        assert_eq!(again(), 0);
+        // The same credits page in the new chapter is a new page.
+        add("Ch 2/1.png", png(12, 20, 2));
+        add("Ch 2/2.png", credits);
+        assert_eq!(again(), 2);
+        assert_eq!((chapters_of(&p), widths(&p)), (["Ch 1", "Ch 1", "Ch 2", "Ch 2"].map(String::from).to_vec(), vec![11, 9, 12, 9]));
+        // Also in a project from before chapters were kept.
+        p.set_chapters(&p.pages().unwrap().iter().map(|pg| (pg.id, None)).collect::<Vec<_>>()).unwrap();
+        assert_eq!((again(), chapters_of(&p).len()), (0, 4));
+        assert_eq!(chapters_of(&p)[3], "Ch 2");
+    }
+
+    #[test]
+    fn a_folder_of_archives_is_a_series() {
+        let d = tempfile::tempdir().unwrap();
+        let series = d.path().join("Series");
+        std::fs::create_dir(&series).unwrap();
+        write_zip(&series.join("Ch 10.cbz"), &[("p/1.png", png(14, 20, 1))]);
+        write_zip(&series.join("Ch 2.cbz"), &[("1.png", png(12, 20, 2)), ("2.png", png(13, 20, 3))]);
+        std::fs::write(series.join("notes.txt"), "x").unwrap();
+        let (p, r) = run(d.path(), &Profile::default(), &series);
+        r.unwrap();
+        assert_eq!((chapters_of(&p), widths(&p)), (["Ch 2", "Ch 2", "Ch 10"].map(String::from).to_vec(), vec![12, 13, 14]));
+    }
+
+    #[test]
+    fn too_many_pages_are_refused_before_copying() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("big.cbz");
+        let names: Vec<String> = (0..=MAX_PAGES).map(|i| format!("{i}.png")).collect();
+        write_zip(&f, &names.iter().map(|n| (n.as_str(), vec![0])).collect::<Vec<_>>());
+        let (p, r) = run(d.path(), &Profile::default(), &f);
+        assert!(format!("{:#}", r.unwrap_err()).contains("5001 pages"));
+        assert!(p.pages().unwrap().is_empty());
+    }
 
     #[test]
     fn epub_pages_follow_the_spine() {

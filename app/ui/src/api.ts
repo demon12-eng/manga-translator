@@ -62,6 +62,8 @@ export interface PageInfo {
   version: string;
   image: string;
   issues: number;
+  /** The folder or file the page was imported from. */
+  chapter: string | null;
 }
 
 export interface Profile {
@@ -268,6 +270,8 @@ export interface ExportOptions {
   pages?: ExportPages;
   /** The cleaned art without any lettering. */
   cleaned?: boolean;
+  /** One folder of pictures, or one file, per chapter; the destination is a folder. */
+  by_chapter?: boolean;
 }
 
 /** Languages pages can be read in (each has an OCR model). */
@@ -382,7 +386,8 @@ export const api = {
   plan: (profile: Profile) => invoke<Plan>("plan", { profile }),
   setProjectProfile: (profile: Profile) => invoke<void>("set_project_profile", { profile }),
   exportProject: (format: ExportFormat, dest: string, options?: ExportOptions) =>
-    invoke<{ pages: number; originals: number[]; path: string }>("export_project", { format, dest, options }),
+    invoke<{ pages: number; originals: number[]; path: string; chapters: number }>("export_project", { format, dest, options }),
+  findChapters: (inputs: string[]) => invoke<number>("find_chapters", { inputs }),
   glossary: () => invoke<Term[]>("glossary"),
   setGlossary: (terms: Term[]) => invoke<void>("set_glossary", { terms }),
   characters: () => invoke<Character[]>("characters"),

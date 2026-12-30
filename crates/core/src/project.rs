@@ -88,6 +88,10 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE region_text ADD COLUMN frame TEXT;
     ALTER TABLE lang_text ADD COLUMN frame TEXT;
     "#,
+    // 7: the chapter each page came from: the folder it was in, or its file.
+    r#"
+    ALTER TABLE page ADD COLUMN chapter TEXT;
+    "#,
 ];
 
 /// Stages whose results belong to one target language.
@@ -176,6 +180,9 @@ pub struct Page {
     pub mask_edited: bool,
     /// Printed width in points, for pages imported from a PDF.
     pub width_pt: Option<f32>,
+    /// The folder or file the page came from, such as `Volume 1/Chapter 3`.
+    /// Only a label: names in it come from outside and are not safe paths.
+    pub chapter: Option<String>,
 }
 
 /// Per-region overrides; `None` follows the profile.
@@ -635,10 +642,21 @@ impl Project {
         Ok(())
     }
 
+    /// Notes which chapter pages belong to.
+    pub fn set_chapters(&self, pages: &[(i64, Option<String>)]) -> Result<()> {
+        let mut c = self.db();
+        let t = c.transaction()?;
+        for (id, chapter) in pages {
+            t.execute("UPDATE page SET chapter = ? WHERE id = ?", params![chapter, id])?;
+        }
+        t.commit()?;
+        Ok(())
+    }
+
     pub fn pages(&self) -> Result<Vec<Page>> {
         let c = self.db();
         let mut s = c.prepare_cached(
-            "SELECT id, seq, source_path, width, height, sha256, prepared_path, strip, mask_edited, width_pt FROM page ORDER BY seq",
+            "SELECT id, seq, source_path, width, height, sha256, prepared_path, strip, mask_edited, width_pt, chapter FROM page ORDER BY seq",
         )?;
         let v = s
             .query_map([], |r| {
@@ -653,6 +671,7 @@ impl Project {
                     strip: r.get(7)?,
                     mask_edited: r.get(8)?,
                     width_pt: r.get(9)?,
+                    chapter: r.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -848,6 +867,7 @@ impl Project {
                     strip: None,
                     mask_edited: false,
                     width_pt: None,
+                    chapter: None,
                 })
             })?
         };

@@ -160,6 +160,8 @@ In the editor you can:
 - translate the same pages into several languages: the language menu in the top
   bar switches between them, and **Languages…** adds one and translates it
   (cleaning is shared, so only translation and lettering run again);
+- import a whole series at once: a folder with one subfolder, CBZ or PDF per
+  chapter. **Export** then writes one folder or file per chapter again;
 - export to CBZ, PDF, a fixed-layout EPUB, a folder of pictures or the script,
   one language or several at once, optionally resized and in greyscale for an
   e-reader, with or without the lettering; all pages, only the translated ones, or pages typed as in a print
@@ -299,13 +301,61 @@ Other commands:
 | `mtl status <project>` | Which stage is done, out of date or failed for each page, and what needs a look |
 | `mtl run <input> --clean-only` | Only find, read and erase the text (`--translate` turns translation on again) |
 | `mtl run <project> --from translate` | Redo translation and what follows |
-| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages, `--cleaned` leaves out the lettering |
+| `mtl export <project> -f pdf` | `png`, `jpg`, `webp`, `cbz`, `pdf`, `epub`, or the script as `json` / `txt`. `--fit 1264x1680 --grey --quality 85` sizes pages for an e-reader; `--pages translated` or `--pages "2,4,10-12"` exports some pages, `--cleaned` leaves out the lettering, `--by-chapter` writes one folder or file per chapter |
+| `mtl chapters <project>` | List the chapters pages came from. `--find <folder>` looks them up for a project made before 0.1.6 |
+| `mtl batch <file.yaml>` | Do several series in one go ([below](#several-series-with-a-yaml-file)) |
 | `mtl glossary <project> add 田中 Tanaka` | Also `list`, `remove`, `suggest` |
-| `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--who Reiko=she` settles a guess (also `he`, `unknown`), `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages |
+| `mtl story <project>` | Check who is meant with a second model and print the suggestions. `--notes` only drafts the story notes, `--who Reiko=she` settles a guess (also `he`, `unknown`), `--pages 1-5` limits it (chapters in a novel), `--again` also asks about unchanged pages, `--apply` uses the recommended suggestions, `--json` prints them for a script |
 | `mtl models list` | Also `download`, `verify`, `delete` |
 | `mtl profiles` | List profiles; `mtl profiles "<name>"` prints one as TOML |
 | `mtl keys set anthropic` | Store an API key in the system keychain |
 | `mtl fonts` | Fonts available for lettering |
+
+### Several series with a YAML file
+
+`mtl batch` imports, translates, checks and exports a list of series the way a
+file says. Write an example with every setting explained, change it, check it,
+then run it:
+
+```powershell
+.\mtl.exe batch series.yaml --example
+.\mtl.exe batch series.yaml --check
+.\mtl.exe batch series.yaml
+```
+
+A short one looks like this:
+
+```yaml
+defaults:
+  profile: Local, 8 GB GPU
+  from: ja
+  to: [en, es]
+  story_check: report      # or apply, or off
+  out: D:\Translated
+  export: { format: cbz, by_chapter: true }
+
+series:
+  - input: D:\Manga\Series A
+  - input: D:\Manga\Series B
+    to: en
+    glossary: { 魔王: Demon King }
+    characters:
+      玲子: { name: Reiko, is: she }
+```
+
+- **Run it again** whenever you like: finished pages are not done twice, and
+  chapters added to a series folder since then are picked up.
+- **Story check** works on English translations. `report` writes the lines worth
+  a look to a text file beside the export and changes nothing. `apply` also uses
+  the suggestions the check recommends, without asking. It fixes some lines and
+  spoils others, so prefer `report` if someone will read the result. Every
+  change `apply` makes is listed, with the line as it was, in a second file.
+- Each series becomes a normal project, so you can open it in the app afterwards.
+- One series that fails does not stop the others. The exit code is 0 if all went
+  well, 2 if something failed and 130 if you stopped it.
+- `--only "Series A"` runs one series, and `--yes` downloads missing models
+  without asking, for scripts.
+- At most 5,000 pages can be imported at once.
 
 ## Privacy
 
@@ -343,7 +393,7 @@ The app is `target\release\manga-translator.exe`.
 
 ### Command line only
 
-This needs Rust 1.88 or newer (and the Visual Studio C++ build tools on Windows).
+This needs Rust 1.89 or newer (and the Visual Studio C++ build tools on Windows).
 
 ```powershell
 cargo build --release -p mt-cli

@@ -819,6 +819,8 @@ export default function Editor({
           langs={langs}
           current={project.profile.target_lang}
           translated={on}
+          chapters={[...new Set(pages.map((p) => p.chapter ?? ""))]}
+          onFound={loadPages}
           onClose={() => setDialog(null)}
           onDone={setStatus}
         />
@@ -919,6 +921,8 @@ function ExportDialog({
   langs,
   current,
   translated,
+  chapters,
+  onFound,
   onClose,
   onDone,
 }: {
@@ -928,6 +932,10 @@ function ExportDialog({
   current: string;
   /** Off when the pages are only cleaned. */
   translated: boolean;
+  /** The chapters pages were imported from; "" for pages without one. */
+  chapters: string[];
+  /** Chapters of an older project were found. */
+  onFound: () => Promise<unknown>;
   onClose: () => void;
   onDone: (s: string) => void;
 }) {
@@ -940,19 +948,38 @@ function ExportDialog({
   const pages: ExportPages = which === "range" ? { range } : which;
   const pictures = format !== "txt" && format !== "json";
   const [clean, setClean] = useState(false);
+  const [split, setSplit] = useState(true);
+  const [finding, setFinding] = useState(false);
+  const unknown = chapters.every((c) => !c);
+  const byChapter = chapters.length > 1 && split;
+  const folder = ["png", "jpg", "webp"].includes(format);
   const cleaned = pictures && clean;
   // Without lettering, the pages are the same in every language.
   const into = cleaned ? [current] : chosen;
   const word = translated && !cleaned ? "translated" : cleaned ? "cleaned" : "finished";
   const options: ExportOptions = pictures
-    ? { fit: SCREENS[screen][1], grey, quality: 90, pages, cleaned }
-    : { fit: null, grey: false, quality: 90, pages };
+    ? { fit: SCREENS[screen][1], grey, quality: 90, pages, cleaned, by_chapter: byChapter }
+    : { fit: null, grey: false, quality: 90, pages, by_chapter: byChapter };
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Projects imported by an older version do not know their chapters; the original folder tells. */
+  async function find() {
+    setError(null);
+    const from = await open({ directory: true, title: "Choose the folder the pages were imported from" });
+    if (typeof from !== "string") return;
+    setFinding(true);
+    try {
+      await api.findChapters([from]);
+      await onFound();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setFinding(false);
+    }
+  }
   async function go() {
     setError(null);
-    const folder = ["png", "jpg", "webp"].includes(format);
-    const dest = folder
+    const dest = folder || byChapter
       ? await open({ directory: true, title: "Export into this folder" })
       : await save({ filters: [{ name: format.toUpperCase(), extensions: [format] }] });
     if (typeof dest !== "string") return;
@@ -961,7 +988,7 @@ function ExportDialog({
       if (into.length === 1 && into[0] === current) {
         const r = await api.exportProject(format, dest, options);
         onDone(
-          `Exported ${r.pages} pages to ${r.path}.${r.originals.length ? ` Pages ${ranges(r.originals)} are not ${word} yet and were exported as they are.` : ""}`,
+          `Exported ${r.pages} pages${r.chapters ? ` in ${r.chapters} chapters` : ""} to ${r.path}.${r.originals.length ? ` Pages ${ranges(r.originals)} are not ${word} yet and were exported as they are.` : ""}`,
         );
       } else {
         const all = await api.exportLanguages(format, dest, into, options);
@@ -1009,9 +1036,46 @@ function ExportDialog({
               />
             </label>
             {which !== "all" && (
-              <span className="muted small">Files keep their page numbers, so pages 5 and 7 export as 0005 and 0007.</span>
+              <span className="muted small">
+                Files keep their page numbers{byChapter ? " within the chapter" : ""}, so pages 5 and 7 export as 0005 and
+                0007.
+              </span>
             )}
           </div>
+          {chapters.length > 1 && (
+            <>
+              <span className="muted">Chapters</span>
+              <div className="col">
+                <label className="check">
+                  <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />
+                  {folder ? "One folder per chapter" : "One file per chapter"}, as they were imported (
+                  {chapters.filter(Boolean).length})
+                </label>
+                {split && (
+                  <span className="muted small" title={chapters.filter(Boolean).join("\n")}>
+                    {chapters.filter(Boolean).slice(0, 3).join(", ")}
+                    {chapters.filter(Boolean).length > 3 ? ", …" : ""}. Pages count from 1 in each.
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+          {unknown && (
+            <>
+              <span className="muted">Chapters</span>
+              <div className="col">
+                <div>
+                  <button className="small" disabled={finding || busy} onClick={find}>
+                    {finding ? "Looking…" : "Find chapters…"}
+                  </button>
+                </div>
+                <span className="muted small">
+                  To export each chapter separately, choose the folder these pages were imported from. Nothing is translated
+                  again.
+                </span>
+              </div>
+            </>
+          )}
         </div>
         {pictures && (
           <div className="form">
@@ -1065,7 +1129,7 @@ function ExportDialog({
           <button onClick={onClose}>Cancel</button>
           <button
             className="primary"
-            disabled={busy || !into.length || (which === "range" && !range.trim())}
+            disabled={busy || finding || !into.length || (which === "range" && !range.trim())}
             onClick={go}
           >
             {busy ? "Exporting…" : "Choose where…"}

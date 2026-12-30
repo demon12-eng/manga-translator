@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.6 (2026-12-30)
+
+- **Export by chapter**: a series imported as one folder with a subfolder, CBZ,
+  CBR, PDF or EPUB per chapter is exported the same way, as one folder of
+  pictures or one file per chapter. It is on by default in the export window
+  when the pages come from more than one chapter (`mtl export --by-chapter`).
+  The results go into a new folder, so your original pages are not replaced.
+- For projects made by an older version, **Find chapters…** in the export
+  window looks the chapters up in the original folder. Nothing is translated
+  again (`mtl chapters <project> --find <folder>`).
+- A folder that holds only CBZ, CBR, PDF or EPUB files can be imported; each
+  file is a chapter.
+- **`mtl batch series.yaml`**: import, translate, check and export several
+  series from one YAML file. `--example` writes one to start from,
+  `--check` shows what would happen.
+- `mtl story` has `--apply`, to use the recommended suggestions, and `--json`.
+- An import of more than 5,000 pages is refused before anything is copied.
+- A project opened with this version cannot be opened with 0.1.5 or older.
+
 ## 0.1.5 (2026-12-25)
 
 - **Clean without translating**, for people who translate themselves. Turn off

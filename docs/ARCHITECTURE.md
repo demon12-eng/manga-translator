@@ -40,6 +40,10 @@ of the new one brought back. Detection, OCR and cleaning are shared.
 Migration 5 adds the tables of the story check (see below) and
 `character.drafted`. `novel.db` gets the same tables in its migration 2.
 
+Migration 7 adds `page.chapter`: the folder (below the input) or file a page was
+imported from. It is a label from the user's files, not a safe path;
+`export::chapter_path` makes one.
+
 Migration 6 adds `region_text.frame` and `lang_text.frame`: the box around each
 line's finished lettering, which the editor shows on the translated page.
 Moving it sets `style.place`, which only the typeset step uses; `region.bbox`
