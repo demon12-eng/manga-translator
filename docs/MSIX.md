@@ -148,6 +148,9 @@ Certification Kit has not been run.
 - Submission 3 (version 1.1.5.0, app 0.1.5) was sent for certification on
   2026-12-25, with new release notes and a *Recent versions* list at the end of
   the description. Update both with every release; the Store shows only the
-  latest version's notes.
+  latest version's notes. Approved and live the same day.
+- Submission 4 (version 1.1.6.0, app 0.1.6) was sent for certification on
+  2026-12-30. The package has no `mtl` command line, so the listing does not
+  mention batch files.
 - No Arm64 package.
 - No GitHub Actions job for the MSIX; it is built locally.
