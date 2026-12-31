@@ -198,8 +198,8 @@ for llama.cpp).
 - Steam: app 4994900 (a reused draft, now Free to Play), Windows depot
   4994901, Supporter Pack DLC 5937110 (US$2.99). Store page, trailer, depots,
   WebView2 install step (`scripts/steam/stage.ps1`) and release date
-  (28 Jan 2027) are set; in Valve's review. 0.1.5 went live on `default` on
-  2026-12-25; 0.1.6 (build 27801983) was uploaded on 2026-12-30 to replace it.
+  (28 Jan 2027) are set; in Valve's review. 0.1.6 (build 27801983) is
+  live on `default` since 2026-12-30.
   See `docs/STEAM.md` and `scripts/steam/app_build_4994900.vdf`.
 - Microsoft Store: the owner has a Partner Center account and a reserved app
   name. `scripts\msix.ps1` builds the MSIX (llama-server and PDFium bundled

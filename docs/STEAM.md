@@ -68,8 +68,7 @@ app's store page once its own page is approved. Later builds can be uploaded
 during review: 27585239, the same 0.1.3 rebuilt without the Windows user name in
 its error-message paths, replaced 27584255 on `default` the same day.
 27673366 (0.1.5) went live on `default` on 25 December 2026.
-**27801983 (0.1.6) was uploaded on 30 December 2026**, to be set live on
-`default` in its place.
+**27801983 (0.1.6) replaced it on 30 December 2026.**
 
 *Set Build Live Now* asks for confirmation in a browser dialog, so it has to be
 clicked in a normal browser.
